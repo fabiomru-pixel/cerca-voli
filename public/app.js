@@ -101,12 +101,20 @@ $('#swap').onclick = () => { const a = structuredClone(sel.from), b = structured
 const FIELDS = ['month', 'minNights', 'maxNights', 'out', 'ret', 'adults', 'stops', 'bags', 'maxHours', 'radius'];
 const radio = (n) => $(`input[name=${n}]:checked`).value;
 function save() { store.set('form', { sel, trip: radio('trip'), mode: radio('mode'), f: Object.fromEntries(FIELDS.map((k) => [k, $(`#${k}`).value])) }); }
+/** Ricerche SerpApi che costa il calendario: nessuna con Travelpayouts, altrimenti una per durata (massimo 3). */
+const flexCost = () => {
+  if (status?.tp) return 0;
+  if (radio('trip') === 'ow') return 1;
+  const a = Math.max(1, +$('#minNights').value || 0), b = Math.max(1, +$('#maxNights').value || 0);
+  return new Set([a, Math.round((a + b) / 2), b]).size;
+};
+const costText = (n) => (n === 0 ? 'Usa prezzi in cache: non consuma ricerche.' : `Consuma ${n} ${n === 1 ? 'ricerca' : 'ricerche'} del tuo piano.`);
 function sync() {
   const rt = radio('trip') === 'rt', mode = radio('mode');
   $$('#form [data-rt]').forEach((e) => { e.hidden = !rt; });
   $$('#form [data-mode]').forEach((e) => { e.hidden = e.dataset.mode !== mode; });
   $('#go').textContent = mode === 'flex' ? 'Trova i giorni più economici' : 'Cerca i prezzi attuali';
-  $('#cost').textContent = mode === 'flex' ? 'Usa prezzi in cache: non consuma ricerche.' : 'Consuma 1 ricerca del tuo piano.';
+  $('#cost').textContent = mode === 'flex' ? `${costText(flexCost())}${flexCost() > 1 ? ' Con notti minime e massime uguali ne basta 1.' : ''}` : costText(1);
 }
 function init() {
   const n = new Date();
@@ -146,15 +154,15 @@ $('#form').addEventListener('submit', (e) => {
 });
 
 // ---------- 1. date flessibili ----------
-function ticketCard(t, q) {
+function ticketCard(t, q, google) {
   const n = t.ret ? L.nightsBetween(t.dep, t.ret) : null;
   const st = (x) => (x == null ? 'scali n.d.' : x === 0 ? 'diretto' : `${x} ${x === 1 ? 'scalo' : 'scali'}`);
   const d = document.createElement('div');
   d.className = 'fl';
   d.innerHTML = `<div class="row"><b>${esc(fmtDay(t.dep))}${t.ret ? ` – ${esc(fmtDay(t.ret))}` : ''}</b><span class="price">${eur(t.price)}</span></div>
-    <div class="row sub"><span>${esc(place(t.from))} → ${esc(place(t.to))}${n != null ? `, ${n} ${n === 1 ? 'notte' : 'notti'}` : ''}</span><span>a persona, in cache</span></div>
-    <div class="sub">${esc(t.airline)} · andata ${st(t.stops)}${t.outMin ? `, ${L.dur(t.outMin)}` : ''}${t.ret ? ` · ritorno ${st(t.retStops)}${t.backMin ? `, ${L.dur(t.backMin)}` : ''}` : ''}</div>
-    <div class="stack"><button class="second" type="button">Verifica il prezzo attuale (1 ricerca)</button></div>`;
+    <div class="row sub"><span>${esc(place(t.from))} → ${esc(place(t.to))}${n != null ? `, ${n} ${n === 1 ? 'notte' : 'notti'}` : ''}</span><span>a persona${google ? '' : ', in cache'}</span></div>
+    ${google ? '' : `<div class="sub">${esc(t.airline)} · andata ${st(t.stops)}${t.outMin ? `, ${L.dur(t.outMin)}` : ''}${t.ret ? ` · ritorno ${st(t.retStops)}${t.backMin ? `, ${L.dur(t.backMin)}` : ''}` : ''}</div>`}
+    <div class="stack"><button class="second" type="button">${google ? 'Mostra i voli' : 'Verifica il prezzo attuale'} (1 ricerca)</button></div>`;
   $('button', d).onclick = () => searchLive({ ...q, out: t.dep.slice(0, 10), ret: t.ret ? t.ret.slice(0, 10) : null });
   return d;
 }
@@ -163,9 +171,11 @@ async function searchFlex(q) {
   const p = new URLSearchParams(Object.entries(q).filter(([, v]) => v !== '' && v != null));
   const ok = await into(box, 'Confronto i giorni del mese…', async () => {
     const r = await api(`calendar?${p}`);
+    const google = r.source === 'google';
+    if (google) refreshQuota();
     const w = document.createElement('div');
     if (!r.count) {
-      w.innerHTML = '<div class="msg warn">Nessun prezzo in cache per questa rotta con questi filtri. Prova un altro mese, più notti o aeroporti vicini, oppure passa a “Date precise” per i prezzi attuali.</div>';
+      w.innerHTML = '<div class="msg warn">Nessun prezzo per questa rotta con questi filtri. Prova un altro mese, più notti o aeroporti vicini, oppure passa a “Date precise” per i prezzi attuali.</div>';
       return w;
     }
     const [y, m] = q.month.split('-').map(Number);
@@ -176,11 +186,11 @@ async function searchFlex(q) {
       const k = `${q.month}-${String(d).padStart(2, '0')}`, t = r.days[k];
       cells += t ? `<button type="button" data-day="${k}" aria-pressed="false" class="${t.price <= low ? 'low' : ''}" aria-label="${esc(fmtDay(k))}, ${eur(t.price)}">${d}<b>${Math.round(t.price)}</b></button>` : `<button type="button" disabled>${d}</button>`;
     }
-    w.innerHTML = `<h2>${esc(monthName(q.month))}</h2><p class="lead">Prezzo più basso trovato di recente per giorno di partenza, in euro a persona. In verde i giorni più economici.</p>
+    w.innerHTML = `<h2>${esc(monthName(q.month))}</h2><p class="lead">${google ? `Prezzo più basso di Google Flights per giorno di partenza, in euro a persona${r.nights ? `, provando ${r.nights.join(', ')} notti` : ''}. Solo ${esc(place(q.from.split(',')[0]))} → ${esc(place(q.to.split(',')[0]))}: gli aeroporti vicini e il limite di durata si applicano quando tocchi “Mostra i voli”.` : 'Prezzo più basso trovato di recente per giorno di partenza, in euro a persona.'} In verde i giorni più economici.</p>
       ${r.failed ? '<div class="msg warn">Alcune combinazioni non hanno risposto: il quadro è parziale.</div>' : ''}
       <div class="card"><div class="cal">${cells}</div></div><h2 id="listh">Le combinazioni migliori</h2><div id="tickets"></div>
-      <div class="stack"><button class="second" type="button" id="seasonbtn">Confronta mesi e giorni della settimana</button><button class="second" type="button" id="wbtn">Avvisami se il prezzo scende</button></div><div id="season"></div>`;
-    const list = $('#tickets', w), draw = (a) => list.replaceChildren(...a.map((t) => ticketCard(t, q)));
+      <div class="stack"><button class="second" type="button" id="seasonbtn">Confronta mesi e giorni della settimana (${google ? '1 ricerca' : '0 ricerche'})</button><button class="second" type="button" id="wbtn">Avvisami se il prezzo scende</button></div><div id="season"></div>`;
+    const list = $('#tickets', w), draw = (a) => list.replaceChildren(...a.map((t) => ticketCard(t, q, google)));
     draw(r.top.slice(0, 5));
     $('.cal', w).onclick = (e) => {
       const b = e.target.closest('[data-day]'); if (!b) return;
@@ -204,11 +214,12 @@ const bars = (rows) => {
 function loadSeason(el) {
   into(el, 'Confronto dieci mesi…', async () => {
     const r = await api(`season?from=${sel.from.main}&to=${sel.to.main}`);
-    if (!r.months.some((m) => m.n)) return '<div class="msg warn">Nessun dato in cache per questa rotta.</div>';
+    if (r.source === 'google') refreshQuota();
+    if (!r.months.some((m) => m.n)) return '<div class="msg warn">Nessun dato per questa rotta.</div>';
     const wd = ['Domenica', 'Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato'];
     return `<div class="card" style="margin-top:12px"><h3>Per mese: tariffa più bassa</h3>${bars(r.months.map((m) => ({ l: monthName(m.k, { month: 'short', year: '2-digit' }), v: m.min })))}
       <h3 style="margin-top:18px">Per giorno di partenza: tariffa mediana</h3>${bars(r.weekdays.map((d) => ({ l: wd[d.k], v: d.median })))}
-      <p class="sub">Sola andata ${esc(place(sel.from.main))} → ${esc(place(sel.to.main))}, a persona. Sono tariffe future viste di recente, non uno storico degli anni passati.${r.failed ? ' Alcuni mesi non hanno risposto.' : ''}</p></div>`;
+      <p class="sub">Sola andata ${esc(place(sel.from.main))} → ${esc(place(sel.to.main))}, a persona. Sono ${r.source === 'google' ? 'i prezzi attuali per partenze future' : 'tariffe future viste di recente'}, non uno storico degli anni passati.${r.failed ? ' Alcuni mesi non hanno risposto.' : ''}</p></div>`;
   });
 }
 
@@ -279,7 +290,7 @@ function hiddenPanel(el, q, best) {
   const [from] = q.from.split(','), [to] = q.to.split(',');
   el.innerHTML = `<div class="card"><h3>Tariffe nascoste</h3><p class="sub">Combinazioni che i motori di ricerca spesso non mostrano. Fanno risparmiare solo se accetti i rischi indicati.</p>
     <div class="stack">${q.ret ? '<button class="second" type="button" data-h="sep">Due biglietti separati (2 ricerche)</button>' : ''}
-    <button class="second" type="button" data-h="hub">Scalo fai-da-te (0 ricerche)</button>
+    ${status?.tp ? '<button class="second" type="button" data-h="hub">Scalo fai-da-te (0 ricerche)</button>' : '<p class="sub">Lo scalo fai-da-te richiede Travelpayouts: con SerpApi consumerebbe troppe ricerche.</p>'}
     ${q.ret ? '<p class="sub">La “città nascosta” funziona solo con i biglietti di sola andata.</p>' : `<div class="field"><label for="beyond">Città nascosta: destinazioni oltre ${esc(place(to))} (codici separati da virgola, massimo 3)</label><input id="beyond" placeholder="Es. NAP, PMO" autocapitalize="characters"></div><button class="second" type="button" data-h="city">Cerca città nascosta (1 ricerca)</button>`}</div><div id="hout"></div></div>`;
   const out = $('#hout', el);
   el.onclick = (e) => {
@@ -379,10 +390,10 @@ function watchSheet(q, best) {
   const liveKind = q.kind === 'live';
   openSheet('Nuovo avviso', `<p class="lead">${esc(q.from)} → ${esc(q.to)}, ${liveKind ? `${esc(fmtDay(q.out))}${q.ret ? ` – ${esc(fmtDay(q.ret))}` : ''}` : esc(monthName(q.month))}</p>
     <form id="wform" class="grid"><div class="field"><label for="w-t">Avvisami sotto (€${liveKind ? ' in totale' : ' a persona'})</label><input id="w-t" type="number" inputmode="numeric" min="1" placeholder="Facoltativo" value="${best ? Math.max(1, Math.floor(best * 0.9)) : ''}"></div>
-    <div class="field"><label for="w-e">Controlla ogni</label><select id="w-e"><option value="1" ${liveKind ? '' : 'selected'}>1 giorno</option><option value="3" ${liveKind ? 'selected' : ''}>3 giorni</option><option value="7">7 giorni</option></select></div>
+    <div class="field"><label for="w-e">Controlla ogni</label><select id="w-e"><option value="1" ${liveKind || !status?.tp ? '' : 'selected'}>1 giorno</option><option value="3" ${liveKind || !status?.tp ? 'selected' : ''}>3 giorni</option><option value="7">7 giorni</option></select></div>
     <p class="sub wide" id="w-c"></p><button class="primary wide" type="submit">Crea avviso</button></form>
     <p class="sub">Ti avviso anche se il prezzo cala del 10% dal primo controllo${liveKind ? ' o se Google lo giudica basso per la rotta' : ''}.</p>`);
-  const cost = () => { $('#w-c', sheet).textContent = liveKind ? `Consuma circa ${Math.ceil(30 / $('#w-e', sheet).value)} ricerche al mese.` : 'Usa i prezzi in cache: non consuma ricerche.'; };
+  const cost = () => { $('#w-c', sheet).textContent = liveKind || !status?.tp ? `Consuma circa ${Math.ceil(30 / $('#w-e', sheet).value)} ricerche al mese.${liveKind || q.trip === 'ow' ? '' : ' Controlla una sola durata, a metà tra le notti minime e massime.'}` : 'Usa i prezzi in cache: non consuma ricerche.'; };
   cost(); $('#w-e', sheet).onchange = cost;
   $('#wform', sheet).onsubmit = (e) => {
     e.preventDefault();
@@ -402,7 +413,7 @@ async function loadWatches() {
       const c = document.createElement('div'); c.className = 'card';
       const p = x.history.map((h) => h[1]), last = p.at(-1);
       c.innerHTML = `<div class="row"><b>${esc(x.from)} → ${esc(x.to)}</b><span class="price">${last == null ? '' : eur(last)}</span></div>
-        <div class="sub">${x.kind === 'mese' ? `${esc(monthName(x.month))}, a persona, in cache` : `${esc(fmtDay(x.out))}${x.ret ? ` – ${esc(fmtDay(x.ret))}` : ''}, totale ${x.adults === 1 ? '1 adulto' : `${x.adults} adulti`}`}<br>
+        <div class="sub">${x.kind === 'mese' ? `${esc(monthName(x.month))}, a persona` : `${esc(fmtDay(x.out))}${x.ret ? ` – ${esc(fmtDay(x.ret))}` : ''}, totale ${x.adults === 1 ? '1 adulto' : `${x.adults} adulti`}`}<br>
         ${x.target ? `Soglia ${eur(x.target)}. ` : ''}Ogni ${x.every === 1 ? 'giorno' : `${x.every} giorni`}. ${x.ended ? 'Concluso: la data è passata.' : x.last ? `Ultimo controllo ${esc(new Date(x.last).toLocaleDateString('it-IT'))}${p.length > 1 ? `, minimo visto ${eur(Math.min(...p))}` : ''}.` : 'Primo controllo domattina.'}</div>
         ${x.error ? `<div class="msg warn">${esc(x.error)}</div>` : ''}<button type="button" class="link">Elimina</button>`;
       $('.link', c).onclick = (e) => busy(e.target, async () => { await api(`watches/${x.id}`, { method: 'DELETE' }); loadWatches(); });
@@ -449,16 +460,16 @@ $('#miles').addEventListener('submit', (e) => e.preventDefault());
 
 // ---------- impostazioni ----------
 function drawQuota() { const s = status?.serp, b = $('#quota'); b.hidden = s?.left == null; if (!b.hidden) b.textContent = `${s.left} ricerche rimaste`; }
-async function refreshQuota() { try { status = await api('status'); drawQuota(); } catch { /* il contatore è solo informativo */ } }
+async function refreshQuota() { try { status = await api('status'); drawQuota(); sync(); } catch { /* il contatore è solo informativo */ } }
 function showStatus() {
   $('#password').value = store.get('password') || '';
   if (!store.get('password')) { $('#status').innerHTML = '<p class="sub">È la password APP_PASSWORD scelta durante l’installazione.</p>'; return; }
   into($('#status'), 'Controllo le fonti…', async () => {
-    status = await api('status'); drawQuota();
+    status = await api('status'); drawQuota(); sync();
     const s = status.serp;
     const row = (t, ok, x) => `<div class="item"><span class="tag ${ok ? 'ok' : 'rischio'}">${ok ? 'Collegato' : 'Da configurare'}</span><b>${t}</b><span class="sub">${x}</span></div>`;
     return `<div class="card">${row('Prezzi attuali (SerpApi)', s && !s.error, !s ? 'Manca SERPAPI_KEY sul server.' : s.error ? 'La chiave non risponde: controllala.' : s.left == null ? 'Chiave accettata.' : `${s.left} ricerche rimaste${s.total ? ` su ${s.total} al mese` : ''}.`)}
-      ${row('Calendario prezzi (Travelpayouts)', status.tp, status.tp ? 'Token presente sul server.' : 'Manca TRAVELPAYOUTS_TOKEN sul server.')}</div>`;
+      ${status.tp ? row('Calendario prezzi (Travelpayouts)', true, 'Token presente sul server.') : row('Calendario prezzi', s && !s.error, 'Usa Google Flights tramite SerpApi: da 1 a 3 ricerche per mese. Travelpayouts è facoltativo.')}</div>`;
   });
 }
 async function sharePassword(pw) { if ('caches' in window) await (await caches.open('segreto')).put('/_pw', new Response(pw)); }

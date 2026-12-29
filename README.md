@@ -11,7 +11,7 @@ Cloudflare crea una copia del repository nel tuo account GitHub e chiede la pass
 ## Installazione manuale
 
 1. **SerpApi** (prezzi attuali): registrati su serpapi.com e copia la chiave API.
-2. **Travelpayouts** (calendario): registrati su travelpayouts.com, collega il programma Aviasales e copia il token API dal profilo.
+2. **Travelpayouts** (facoltativo: calendario senza consumo di ricerche e scalo fai-da-te; può chiedere di installare uno script sul sito): registrati su travelpayouts.com, collega il programma Aviasales e copia il token API dal profilo.
 3. **Cloudflare**: in *Workers & Pages* crea un progetto importando questo repository da GitHub. Comando di deploy: `npx wrangler deploy`. L'archivio degli avvisi viene creato da solo.
 4. Nelle impostazioni del Worker, in *Variables and Secrets*, aggiungi come **Secret**:
    - `SERPAPI_KEY`
@@ -25,16 +25,18 @@ Le chiavi non vanno mai scritte nei file del repository.
 
 | Azione | Ricerche |
 |---|---|
-| Calendario, mesi a confronto, scalo fai-da-te | 0 |
+| Calendario | da 1 a 3 (0 con Travelpayouts) |
+| Mesi a confronto | 1 (0 con Travelpayouts) |
+| Scalo fai-da-te | 0, solo con Travelpayouts |
 | Prezzi attuali, voli di ritorno, venditori e bagagli, città nascosta | 1 ciascuna |
 | Due biglietti separati | 2 |
-| Avviso su date precise ogni 3 giorni | circa 10 al mese |
+| Avviso ogni 3 giorni | circa 10 al mese |
 
 Gli avvisi si fermano quando restano 10 ricerche.
 
 ## Limiti
 
-- I prezzi del calendario sono in cache: possono avere alcuni giorni.
+- Il calendario di Google accetta un solo aeroporto per lato. Con Travelpayouts i prezzi sono in cache: possono avere alcuni giorni.
 - Lo storico prezzi è quello fornito da Google per la singola ricerca.
 - Multi-città significa andata e ritorno su aeroporti diversi; non cerca itinerari a tre o più tappe.
 - L'elenco aeroporti è selezionato; per gli altri scrivi il codice IATA.

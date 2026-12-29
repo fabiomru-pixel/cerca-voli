@@ -12,6 +12,14 @@ const leg = (from, to, d, h1, h2, airline, num, extra = {}) => ({
   departure_airport: { id: from, name: from, time: `${d} ${h1}` }, arrival_airport: { id: to, name: to, time: `${d} ${h2}` },
   duration: 120, airline, flight_number: num, ...extra,
 });
+export function calendarBody(q) {
+  const prices = [], stay = q.get('round_trip_days');
+  for (let t = Date.parse(q.get('date_range_start')); t <= Date.parse(q.get('date_range_end')); t += 864e5) {
+    const d = new Date(t), o = d.toISOString().slice(0, 10);
+    prices.push({ outbound_date: o, ...(q.get('type') === '1' && { return_date: new Date(t + stay * 864e5).toISOString().slice(0, 10) }), price: 60 + ((d.getUTCDate() * 37 + d.getUTCMonth() * 11 + +(stay || 0) * 5) % 90) });
+  }
+  return { search_metadata: {}, prices };
+}
 export function serpBody(q) {
   const d = q.get('outbound_date'), from = q.get('departure_id').split(','), to = q.get('arrival_id').split(',');
   if (q.get('booking_token')) return { booking_options: [{ together: { book_with: 'Compagnia Test', price: 142, option_title: 'Basic', extensions: ['Bagaglio a mano a pagamento'], baggage_prices: ['1 bagaglio a mano da 30 €'] } }, { separate_tickets: true, departing: { book_with: 'A', price: 60 }, returning: { book_with: 'B', price: 70 } }], baggage_prices: { together: ['1 bagaglio a mano da 30 €'] } };
@@ -45,6 +53,7 @@ export function fakeFetch(calls = []) {
     calls.push({ url, init });
     const j = (b, s = 200) => new Response(JSON.stringify(b), { status: s });
     if (url.pathname === '/account.json') return j({ total_searches_left: 238, searches_per_month: 250 });
+    if (url.searchParams.get('engine') === 'google_flights_calendar') return j(calendarBody(url.searchParams));
     if (url.hostname === 'serpapi.com') return j(serpBody(url.searchParams));
     if (url.hostname === 'api.travelpayouts.com') return j(tpBody(url.searchParams));
     if (url.hostname === 'fcm.googleapis.com') return new Response('', { status: 201 });

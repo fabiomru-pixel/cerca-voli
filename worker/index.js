@@ -157,7 +157,43 @@ async function gather(jobs) {
   return { rows: ok.flatMap((x) => x.value), failed: r.length - ok.length };
 }
 
+/** Notti da interrogare: Google vuole una durata esatta, quindi al massimo tre ricerche (minimo, metà, massimo). */
+export const nightsToTry = (min, max) => [...new Set([min, Math.round((min + max) / 2), max])];
+
+/** Calendario di Google Flights tramite SerpApi: prezzi attuali, 1 ricerca per ogni durata, un aeroporto per lato. */
+async function googleDays(env, { from, to, start, end, stops, stay }) {
+  const b = await serp(env, {
+    engine: 'google_flights_calendar', departure_id: from, arrival_id: to, date_range_start: start, date_range_end: end,
+    ...(stay == null ? { type: '2' } : { type: '1', round_trip_days: String(stay) }), ...(stops != null && { stops: String(stops + 1) }),
+  });
+  return (b.prices || []).filter((x) => x.price > 0 && x.outbound_date).map((x) => ({
+    from, to, price: x.price, airline: '', dep: x.outbound_date, ret: stay == null ? null : x.return_date || addDays(x.outbound_date, stay),
+    stops: null, retStops: null, outMin: null, backMin: null, link: null,
+  }));
+}
+
+async function googleCalendar(env, p) {
+  const [from] = codes(p.from), [to] = codes(p.to), m = month(p.month), rt = p.trip !== 'ow';
+  if (from === to) throw new Bad('Partenza e destinazione coincidono.');
+  // Google calcola almeno una notte.
+  const min = Math.max(1, int(p.minNights, 3, 0, 30)), max = Math.max(1, int(p.maxNights, 7, 0, 30));
+  if (rt && min > max) throw new Bad('Le notti minime superano le massime.');
+  const stops = int(p.stops, null, 0, 2);
+  const [y, mo] = m.split('-').map(Number);
+  const end = new Date(Date.UTC(y, mo, 0)).toISOString().slice(0, 10);
+  const start = `${m}-01` < today() ? today() : `${m}-01`;
+  if (end < start) throw new Bad('Il mese è già passato.');
+  const all = nightsToTry(min, max);
+  const stays = !rt ? [null] : p.quick ? [all[all.length >> 1]] : all;
+  const { rows, failed } = await gather(stays.map((stay) => googleDays(env, { from, to, start, end, stops, stay })));
+  const list = rows.filter((t) => t.dep.startsWith(m)).sort((a, b) => a.price - b.price);
+  const days = {};
+  for (const t of list) days[t.dep] ??= t;
+  return { source: 'google', days, top: list.slice(0, 30), count: list.length, failed, nights: rt ? stays : null };
+}
+
 async function calendar(env, p) {
+  if (!env.TRAVELPAYOUTS_TOKEN) return googleCalendar(env, p);
   const from = codes(p.from, 4), to = codes(p.to, 3), m = month(p.month);
   const rt = p.trip !== 'ow';
   const min = int(p.minNights, 3, 0, 30), max = int(p.maxNights, 7, 0, 30);
@@ -188,7 +224,7 @@ async function calendar(env, p) {
   }).sort((a, b) => a.price - b.price);
   const days = {};
   for (const t of list) days[t.dep.slice(0, 10)] ??= t;
-  return { days, top: list.slice(0, 30), count: list.length, failed };
+  return { source: 'cache', days, top: list.slice(0, 30), count: list.length, failed };
 }
 
 const median = (a) => { const s = [...a].sort((x, y) => x - y); const h = s.length >> 1; return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2; };
@@ -197,13 +233,16 @@ async function season(env, p) {
   const [from] = codes(p.from, 1), [to] = codes(p.to, 1);
   const now = new Date();
   const list = Array.from({ length: 10 }, (_, i) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + i, 1)).toISOString().slice(0, 7));
-  const { rows, failed } = await gather(list.map((m) => tp(env, { origin: from, destination: to, departure_at: m, one_way: 'true', limit: '200' })));
+  const google = !env.TRAVELPAYOUTS_TOKEN;
+  const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 10, 0)).toISOString().slice(0, 10);
+  const { rows, failed } = await gather(google ? [googleDays(env, { from, to, start: today(), end, stops: null, stay: null })]
+    : list.map((m) => tp(env, { origin: from, destination: to, departure_at: m, one_way: 'true', limit: '200' })));
   const group = (keys, key) => keys.map((k) => {
     const v = rows.filter((t) => key(t) === k).map((t) => t.price);
     return { k, n: v.length, min: v.length ? Math.min(...v) : null, median: v.length ? Math.round(median(v)) : null };
   });
   return {
-    months: group(list, (t) => t.dep.slice(0, 7)),
+    source: google ? 'google' : 'cache', months: group(list, (t) => t.dep.slice(0, 7)),
     weekdays: group([1, 2, 3, 4, 5, 6, 0], (t) => new Date(`${t.dep.slice(0, 10)}T00:00:00Z`).getUTCDay()), failed,
   };
 }
@@ -273,7 +312,7 @@ export function decide(w, price, level) {
 
 async function checkWatch(env, w) {
   let price, level = null;
-  if (w.kind === 'mese') price = (await calendar(env, w)).top[0]?.price;
+  if (w.kind === 'mese') price = (await calendar(env, { ...w, quick: true })).top[0]?.price;
   else {
     const r = await flights(env, w);
     const p = r.flights.map((f) => f.price).filter((x) => x != null);
@@ -304,17 +343,18 @@ export async function runChecks(env) {
   const due = (await listWatches(env)).filter((w) => !w.ended && (!w.last || Date.now() - w.last > w.every * 864e5 - 36e5 * 2))
     .sort((a, b) => (a.last || 0) - (b.last || 0));
   let budget = 40; // Cloudflare gratuito: 50 richieste esterne per esecuzione
-  let left = due.some((w) => w.kind === 'live') ? (await account(env))?.left ?? null : null;
+  const paid = (w) => w.kind === 'live' || !env.TRAVELPAYOUTS_TOKEN; // consuma ricerche SerpApi
+  let left = due.some(paid) ? (await account(env))?.left ?? null : null;
   const alerts = [];
   for (const w of due) {
     if (w.kind === 'mese' ? w.month < today().slice(0, 7) : w.out < today()) w.ended = true;
     else {
-      const cost = w.kind === 'live' ? 1 : w.from.split(',').length * w.to.split(',').length * 3;
+      const cost = paid(w) ? 1 : w.from.split(',').length * w.to.split(',').length * 3;
       if (cost > budget) continue;
-      if (w.kind === 'live' && left != null && left <= RESERVE) w.error = `Controllo saltato: restano solo ${left} ricerche SerpApi`;
+      if (paid(w) && left != null && left <= RESERVE) w.error = `Controllo saltato: restano solo ${left} ricerche SerpApi`;
       else {
         budget -= cost;
-        if (w.kind === 'live' && left != null) left--;
+        if (paid(w) && left != null) left--;
         try { const a = await checkWatch(env, w); if (a) alerts.push(a); } catch (e) { w.error = e.message; w.last = Date.now(); }
       }
     }

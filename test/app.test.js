@@ -145,3 +145,29 @@ test('installazione senza chiavi: "dopo" vale come chiave mancante', async () =>
   const r = await call(env, '/api/status');
   assert.equal(r.s, 200); assert.equal(r.b.serp, null); assert.equal(r.b.tp, false); assert.equal(calls.length, 0);
 });
+
+test('senza Travelpayouts il calendario usa Google: poche ricerche, filtri giusti', async () => {
+  const { env, calls } = setup({ TRAVELPAYOUTS_TOKEN: undefined });
+  const m = nextMonth();
+  const r = (await call(env, `/api/calendar?from=FLR,PSA&to=LHR,STN&month=${m}&minNights=3&maxNights=7&stops=0`)).b;
+  assert.equal(r.source, 'google'); assert.deepEqual(r.nights, [3, 5, 7]); assert.equal(calls.length, 3);
+  const q = calls[0].url.searchParams;
+  assert.deepEqual(['engine', 'departure_id', 'arrival_id', 'stops', 'date_range_start', 'round_trip_days', 'type'].map((k) => q.get(k)), ['google_flights_calendar', 'FLR', 'LHR', '1', `${m}-01`, '3', '1']);
+  assert.ok(r.top.every((t, i, a) => [3, 5, 7].includes(L.nightsBetween(t.dep, t.ret)) && (!i || a[i - 1].price <= t.price)));
+  calls.length = 0;
+  await call(env, `/api/calendar?from=FLR&to=LHR&month=${m}&minNights=4&maxNights=4`); assert.equal(calls.length, 1);
+  calls.length = 0;
+  await call(env, `/api/calendar?from=FLR&to=LHR&month=${m}&trip=ow`); assert.equal(calls.length, 1); assert.equal(calls[0].url.searchParams.get('type'), '2');
+  calls.length = 0;
+  const s = (await call(env, '/api/season?from=FLR&to=LHR')).b; assert.equal(calls.length, 1); assert.ok(s.months.every((x) => x.n > 0 || x.k === new Date().toISOString().slice(0, 7)));
+});
+
+test('avviso sul mese senza Travelpayouts: 1 ricerca e riserva rispettata', async () => {
+  const { env, calls } = setup({ TRAVELPAYOUTS_TOKEN: undefined });
+  await call(env, '/api/watches', { from: 'FLR', to: 'LHR', kind: 'mese', month: nextMonth(), minNights: 3, maxNights: 7 });
+  const searches = () => calls.filter((c) => c.url.pathname === '/search.json').length;
+  await runChecks(env); assert.equal(searches(), 1);
+  const k = [...env.DB.m.keys()].find((x) => x.startsWith('w:')); const w = JSON.parse(env.DB.m.get(k)); w.last = null; env.DB.m.set(k, JSON.stringify(w));
+  globalThis.fetch = async (u) => { calls.push({ url: new URL(u) }); return new Response(JSON.stringify({ total_searches_left: 5 })); };
+  await runChecks(env); assert.equal(searches(), 1); assert.match(JSON.parse(env.DB.m.get(k)).error, /restano solo 5/);
+});

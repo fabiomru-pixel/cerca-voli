@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import worker from '../worker/index.js';
 import { kv, fakeFetch } from './fake.js';
 globalThis.fetch = fakeFetch();
-const env = { DB: kv(), APP_PASSWORD: 'prova-12345', SERPAPI_KEY: 'x', TRAVELPAYOUTS_TOKEN: 'x' };
+const env = { DB: kv(), APP_PASSWORD: 'prova-12345', SERPAPI_KEY: 'x', TRAVELPAYOUTS_TOKEN: process.env.TP };
 const T = { js: 'text/javascript', css: 'text/css', html: 'text/html', png: 'image/png', webmanifest: 'application/manifest+json' };
 http.createServer(async (q, s) => {
   const path = new URL(q.url, 'http://x').pathname;
