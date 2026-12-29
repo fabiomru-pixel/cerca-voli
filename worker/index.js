@@ -89,6 +89,23 @@ export async function runChecks(env) {
   return { checked: due.length, alerts };
 }
 
+/** eDreams non accetta richieste dai browser: il server inoltra solo questa ricerca, con dati controllati. */
+async function edreams(req, b) {
+  if (req.headers.get('sec-fetch-site') !== 'same-origin') throw new Bad('Richiesta non consentita.', 403);
+  const [origin] = codes([b.from], 1), [destination] = codes([b.to], 1), departure_date = date(b.out), return_date = b.ret ? date(b.ret) : null;
+  if (departure_date < today() || (return_date && return_date < departure_date)) throw new Bad('Date non valide.');
+  let r;
+  try {
+    r = await fetch('https://www.edreams.com/ai-travel-assistant/claude/v1/mcp', {
+      method: 'POST', signal: AbortSignal.timeout(30000),
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search_flights', arguments: { origin, destination, departure_date, return_date, adults: int(b.adults, 1, 1, 9), market: 'it-IT' } } }),
+    });
+  } catch { throw new Bad('eDreams non risponde.', 502); }
+  if (!r.ok) throw new Bad(`eDreams ha risposto con un errore (${r.status}).`, 502);
+  return new Response(r.body, { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
+}
+
 async function route(req, env) {
   const path = new URL(req.url).pathname;
   // Codice casuale creato dal telefono: separa gli avvisi di ciascuno senza registrazione.
@@ -115,6 +132,7 @@ async function route(req, env) {
       await env.DB.put(`d:${dev}:${w.id}`, JSON.stringify(w));
       return w;
     }
+    case 'POST /api/edreams': return edreams(req, await body());
     case 'GET /api/push': return { key: await vapidPublicKey(env) };
     case 'POST /api/push': {
       const { endpoint } = await body();
@@ -128,7 +146,7 @@ async function route(req, env) {
 
 export default {
   async fetch(req, env) {
-    try { return json(await route(req, env)); } catch (e) {
+    try { const r = await route(req, env); return r instanceof Response ? r : json(r); } catch (e) {
       if (!(e instanceof Bad)) console.error(e.stack || e);
       return json({ error: e instanceof Bad ? e.message : 'Errore del server. Riprova.' }, e.status || 500);
     }
