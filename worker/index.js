@@ -370,12 +370,18 @@ async function route(req, env) {
   }
 }
 
+/** Chi installa senza le chiavi scrive "dopo": vale come chiave mancante. */
+const clean = (env) => {
+  const key = (v) => { const t = (v || '').trim(); return t && t.toLowerCase() !== 'dopo' ? t : undefined; };
+  return { ...env, APP_PASSWORD: env.APP_PASSWORD?.trim(), SERPAPI_KEY: key(env.SERPAPI_KEY), TRAVELPAYOUTS_TOKEN: key(env.TRAVELPAYOUTS_TOKEN) };
+};
+
 export default {
   async fetch(req, env) {
-    try { return json(await route(req, env)); } catch (e) {
+    try { return json(await route(req, clean(env))); } catch (e) {
       if (!(e instanceof Bad)) console.error(e.stack || e);
       return json({ error: e instanceof Bad ? e.message : 'Errore del server. Riprova.' }, e.status || 500);
     }
   },
-  async scheduled(_e, env, ctx) { ctx.waitUntil(runChecks(env)); },
+  async scheduled(_e, env, ctx) { ctx.waitUntil(runChecks(clean(env))); },
 };

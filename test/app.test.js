@@ -139,3 +139,9 @@ test('audit, miglia, tempismo, combinazioni', () => {
   const p = L.pairOneWays(fl, back);
   assert.equal(p[0].price, 128); assert.ok(p.every((x, i) => !i || p[i - 1].price <= x.price));
 });
+
+test('installazione senza chiavi: "dopo" vale come chiave mancante', async () => {
+  const { env, calls } = setup({ SERPAPI_KEY: 'dopo', TRAVELPAYOUTS_TOKEN: ' Dopo ', APP_PASSWORD: 'prova-12345 ' });
+  const r = await call(env, '/api/status');
+  assert.equal(r.s, 200); assert.equal(r.b.serp, null); assert.equal(r.b.tp, false); assert.equal(calls.length, 0);
+});

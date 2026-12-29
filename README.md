@@ -2,7 +2,13 @@
 
 Web app per telefono che cerca voli economici: date flessibili, aeroporti vicini, tariffe nascoste, avvisi di prezzo, miglia e controllo finale. App, server e controllo giornaliero stanno in un solo progetto Cloudflare Workers.
 
-## Installazione
+## Installazione rapida, anche da telefono
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/fabiomru-pixel/cerca-voli)
+
+Cloudflare crea una copia del repository nel tuo account GitHub e chiede la password e le due chiavi. Se non hai ancora le chiavi scrivi `dopo`: potrai aggiungerle più avanti.
+
+## Installazione manuale
 
 1. **SerpApi** (prezzi attuali): registrati su serpapi.com e copia la chiave API.
 2. **Travelpayouts** (calendario): registrati su travelpayouts.com, collega il programma Aviasales e copia il token API dal profilo.
