@@ -3,7 +3,7 @@
 import { callTool } from './kiwi.js';
 import { BY_CODE } from './airports.js';
 
-const NAMES = { FR: 'Ryanair', U2: 'easyJet', W6: 'Wizz Air', W4: 'Wizz Air Malta', VY: 'Vueling', AZ: 'ITA Airways', LH: 'Lufthansa', EN: 'Air Dolomiti', AF: 'Air France', KL: 'KLM', BA: 'British Airways', IB: 'Iberia', UX: 'Air Europa', TP: 'TAP Air Portugal', LX: 'SWISS', OS: 'Austrian Airlines', SN: 'Brussels Airlines', SK: 'SAS', V7: 'Volotea', HV: 'Transavia', TO: 'Transavia France', EW: 'Eurowings', TK: 'Turkish Airlines', PC: 'Pegasus', EK: 'Emirates', QR: 'Qatar Airways', EY: 'Etihad', NH: 'All Nippon Airways', JL: 'Japan Airlines', A3: 'Aegean', EI: 'Aer Lingus', LO: 'LOT', NO: 'Neos', DY: 'Norwegian', D8: 'Norwegian', AY: 'Finnair', DL: 'Delta', UA: 'United', AA: 'American Airlines', LS: 'Jet2' };
+export const NAMES = { FR: 'Ryanair', U2: 'easyJet', W6: 'Wizz Air', W4: 'Wizz Air Malta', VY: 'Vueling', AZ: 'ITA Airways', LH: 'Lufthansa', EN: 'Air Dolomiti', AF: 'Air France', KL: 'KLM', BA: 'British Airways', IB: 'Iberia', UX: 'Air Europa', TP: 'TAP Air Portugal', LX: 'SWISS', OS: 'Austrian Airlines', SN: 'Brussels Airlines', SK: 'SAS', V7: 'Volotea', HV: 'Transavia', TO: 'Transavia France', EW: 'Eurowings', TK: 'Turkish Airlines', PC: 'Pegasus', EK: 'Emirates', QR: 'Qatar Airways', EY: 'Etihad', NH: 'All Nippon Airways', JL: 'Japan Airlines', A3: 'Aegean', EI: 'Aer Lingus', LO: 'LOT', NO: 'Neos', DY: 'Norwegian', D8: 'Norwegian', AY: 'Finnair', DL: 'Delta', UA: 'United', AA: 'American Airlines', LS: 'Jet2' };
 const name = (num) => NAMES[num.slice(0, 2)] || num.slice(0, 2);
 
 function side(l) {

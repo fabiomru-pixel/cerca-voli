@@ -12,6 +12,9 @@ export async function callTool(url, site, name, args) {
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
     });
   } catch { throw new Error(`${site} non risponde. Controlla la connessione e riprova.`); }
+  return readTool(r, site);
+}
+export async function readTool(r, site) {
   if (r.status === 429) throw new Error('Troppe ricerche ravvicinate: riprova tra qualche minuto.');
   if (!r.ok) throw new Error(`${site} ha risposto con un errore (${r.status}).`);
   const raw = await r.text();

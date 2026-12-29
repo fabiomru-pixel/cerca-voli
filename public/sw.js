@@ -1,6 +1,6 @@
 // La rete ha la precedenza: gli aggiornamenti arrivano subito, la copia serve solo offline.
-const CACHE = 'app-v3';
-const FILES = ['/', '/app.css', '/app.js', '/logic.js', '/kiwi.js', '/lastminute.js', '/airports.js', '/manifest.webmanifest', '/icons/icon-192.png'];
+const CACHE = 'app-v4';
+const FILES = ['/', '/app.css', '/app.js', '/logic.js', '/kiwi.js', '/lastminute.js', '/edreams.js', '/compagnie.js', '/airports.js', '/manifest.webmanifest', '/icons/icon-192.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((k) => Promise.all(k.filter((x) => x.startsWith('app-') && x !== CACHE).map((x) => caches.delete(x)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', (e) => {

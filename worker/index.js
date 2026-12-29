@@ -98,7 +98,7 @@ async function edreams(req, b) {
   try {
     r = await fetch('https://www.edreams.com/ai-travel-assistant/claude/v1/mcp', {
       method: 'POST', signal: AbortSignal.timeout(30000),
-      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'user-agent': 'cerca-voli/2.0' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search_flights', arguments: { origin, destination, departure_date, return_date, adults: int(b.adults, 1, 1, 9), market: 'it-IT' } } }),
     });
   } catch { throw new Bad('eDreams non risponde.', 502); }

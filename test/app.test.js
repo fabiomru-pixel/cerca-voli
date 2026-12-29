@@ -5,6 +5,8 @@ import { AIRPORTS, BY_CODE } from '../public/airports.js';
 import * as L from '../public/logic.js';
 import { search, normalize } from '../public/kiwi.js';
 import { lastminute, normalizeLm } from '../public/lastminute.js';
+import { edreams, normalizeEd } from '../public/edreams.js';
+import { ryanair, onRyanair, officialSites } from '../public/compagnie.js';
 import { kv, day, seg, side, itin, fakeFetch } from './fake.js';
 
 const DEV = '11111111-2222-4333-8444-555555555555', DEV2 = '21111111-2222-4333-8444-555555555555';
@@ -192,4 +194,38 @@ test('più tappe: ordine inverso più economico, notti rispettate, confronto con
   assert.equal(L.solveTour([], q, P, '2026-12-29').best, null);
   const f = (a, b) => normalize(itin(1, a, b, '2027-03-01', null));
   assert.equal(L.airportChanges({ legs: [f('PSA', 'GRO'), f('BCN', 'LIS'), f('LIS', 'PSA')] }).length, 1);
+});
+
+const edItin = (price, prime, from, to, d, ret) => ({ total_booking_price: String(price), prime_total_booking_price: String(prime), clickout_url: 'https://www.edreams.com/travel/?segmentKey0=0,FR1&segmentKey1=0,FR2&prime=true', departure_leg: { departure: `${d}T09:00`, arrival: `${d}T11:00`, duration: '120', stops: '0', departure_airport: from, arrival_airport: to, carrier_code: 'FR', carrier_name: 'Ryanair' }, return_leg: ret && { departure: `${ret}T12:00`, arrival: `${ret}T14:00`, duration: '120', stops: '0', departure_airport: to, arrival_airport: from, carrier_code: 'FR', carrier_name: 'Ryanair' } });
+
+test('eDreams: prezzo normale in classifica, Prime solo come nota, valuta e aeroporti controllati', async () => {
+  const q = q0(), c = { from: 'PSA', to: 'STN', out: q.out, ret: q.ret }, reply = (currency) => { globalThis.fetch = async () => new Response(`data: ${JSON.stringify({ result: { structuredContent: { currency, itineraries: [edItin(87, 58, 'PSA', 'STN', q.out, q.ret), edItin(30, 20, 'FLR', 'STN', q.out, q.ret)] } } })}`); };
+  reply('EUR'); const l = await edreams(c, q, DEV);
+  assert.equal(l.length, 1); assert.equal(l[0].price, 87); assert.equal(l[0].member, 58); assert.equal(l[0].out.legs[0].num, 'FR1');
+  const [f, ...rest] = L.merge([normalize(itin(75, 'PSA', 'STN', q.out, q.ret)), ...l], P, 1);
+  assert.equal(rest.length, 0); assert.equal(f.price, 75); assert.equal(f.offers[1].member, 58);
+  reply('GBP'); await assert.rejects(edreams(c, q, DEV), /valuta/);
+  assert.equal(normalizeEd({ ...edItin(1, 1, 'A', 'B', q.out), clickout_url: 'https://edreams.com.male.it/' }).url, null);
+});
+
+test('sito della compagnia: solo voli Ryanair diretti, stesso orario, a parità vince', async () => {
+  const q = q0(), f = L.merge([normalizeLm(lm(64, 'PSA', 'STN', q.out, q.ret), 1)], P, 1)[0], asked = [];
+  assert.ok(onRyanair(f)); assert.ok(!onRyanair(normalize(itin(1, 'PSA', 'STN', q.out, q.ret))));
+  const reply = (shift = 0) => { globalThis.fetch = async (u) => { const p = new URL(u).searchParams; asked.push(p); return new Response(JSON.stringify({ fares: [{ outbound: { departureDate: `${p.get('outboundDepartureDateFrom')}T${shift ? '23:00' : p.get('outboundDepartureTimeFrom')}:00`, departureAirport: { iataCode: p.get('departureAirportIataCode') }, arrivalAirport: { iataCode: p.get('arrivalAirportIataCode') }, price: { value: 32, currencyCode: 'EUR' } } }] })); }; };
+  reply(); const [o] = await ryanair(f, 2);
+  assert.equal(o.price, 64); assert.equal(asked[0].get('adultPaxCount'), '2'); assert.match(o.url, /originIata=PSA&destinationIata=STN/); assert.match(o.url, /isReturn=true/);
+  const m = L.merge([...f.offers.map((x) => ({ ...f, ...x })), o], P, 1)[0];
+  assert.equal(m.offers.length, 2); assert.equal(m.offers[0].official, true);
+  assert.ok(L.audit(m, q, P).some((x) => x.title.includes('costa uguale')));
+  reply(1); assert.deepEqual(await ryanair(f, 1), []);
+  assert.deepEqual(officialSites({ airlines: ['Vueling', 'Sconosciuta'] }).map((x) => x[0]), ['Vueling']);
+  assert.equal(L.skyscannerLink({ from: 'PSA', to: 'STN', out: '2027-02-20', ret: '2027-02-22', adults: 2 }), 'https://www.skyscanner.it/transport/flights/psa/stn/270220/270222/?adultsv2=2&cabinclass=economy&rtn=1');
+});
+
+test('server: inoltro eDreams solo dalla nostra pagina e con dati validi', async () => {
+  let sent; globalThis.fetch = async (u, i) => { sent = JSON.parse(i.body).params; return new Response('data: {}'); };
+  const go = async (b, site = 'same-origin') => (await worker.fetch(new Request('https://x.test/api/edreams', { method: 'POST', headers: { 'x-device': DEV, 'sec-fetch-site': site }, body: JSON.stringify(b) }), { DB: kv() })).status;
+  const ok = { from: 'PSA', to: 'STN', out: day(5), ret: day(8), adults: 1 };
+  assert.equal(await go(ok, 'cross-site'), 403); assert.equal(await go({ ...ok, from: 'x' }), 400); assert.equal(await go({ ...ok, ret: day(1) }), 400); assert.equal(sent, undefined);
+  assert.equal(await go(ok), 200); assert.equal(sent.name, 'search_flights');
 });

@@ -2,6 +2,8 @@ import { BY_CODE } from './airports.js';
 import * as L from './logic.js';
 import { search } from './kiwi.js';
 import { lastminute } from './lastminute.js';
+import { edreams } from './edreams.js';
+import { ryanair, onRyanair, officialSites } from './compagnie.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -195,10 +197,23 @@ async function cached(kind, args, fn) {
 }
 const fromKiwi = (job) => cached('k', job.args, () => search(job.args));
 const fromLm = (job, q) => cached('l', [job.c, q.adults, q.stops], () => lastminute(job.c, q));
+const fromEd = (job, q) => cached('e', [job.c, q.adults], () => edreams(job.c, q, device));
+const fromFr = (job, q) => cached('r', [job.f.id, q.adults], () => ryanair(job.f, q.adults));
+const SECOND = { lm: fromLm, ed: fromEd, fr: fromFr };
+/** Per ogni combinazione: lastminute, eDreams (solo le prime, passa dal nostro server) e il sito Ryanair se il volo è suo. */
+function secondPass(checks, flights) {
+  const seen = new Set();
+  return [...checks.map((c) => ({ ...c, src: 'lm' })), ...checks.slice(0, 4).map((c) => ({ ...c, src: 'ed' })),
+    ...flights.filter(({ f }) => onRyanair(f) && !seen.has(f.id) && seen.add(f.id)).slice(0, 8).map((x) => ({ ...x, src: 'fr' }))];
+}
+const crossState = (jobs, b) => {
+  const miss = [...new Set(jobs.map((j) => j.src))].filter((k) => !b.results.some((r) => r.job.src === k));
+  return miss.map((k) => ({ lm: 'lastminute.com', ed: 'eDreams', fr: 'il sito Ryanair' }[k]));
+};
 /** Esegue le ricerche quattro alla volta. Restituisce null se nel frattempo ne è partita un'altra. */
-async function runAll(jobs, fn, mine, tick = () => {}) {
+async function runAll(jobs, fn, mine, tick = () => {}, width = 4) {
   const queue = [...jobs], results = []; let failed = 0, done = 0, error;
-  await Promise.all(Array.from({ length: 4 }, async () => {
+  await Promise.all(Array.from({ length: width }, async () => {
     for (let job; mine === run && (job = queue.shift());) {
       try { results.push({ job, flights: await fn(job) }); } catch (e) { failed++; error = e; }
       if (mine === run) tick(++done);
@@ -217,30 +232,31 @@ async function firstPass(jobs, mine, text) {
 async function hunt(q) {
   const mine = ++run, jobs = L.plan(q, today()), a = await firstPass(jobs, mine, 'Confronto aeroporti e date…');
   if (!a) return;
-  const first = L.judge(a.results, q, costPrefs()), checks = L.toCheck(first).map((c) => ({ c, group: c.group }));
+  const first = L.judge(a.results, q, costPrefs()), checks = secondPass(L.toCheck(first).map((c) => ({ c, group: c.group })), [first.best, first.usual, first.alt, ...first.list.slice(0, 6)].filter(Boolean).map((f) => ({ f, group: f.group })));
   show(q, first, jobs.length, a.failed, checks.length ? 'wait' : '');
   $('#results').scrollIntoView({ block: 'start' });
   if (!checks.length) return;
-  const b = await runAll(checks, (j) => fromLm(j, q), mine);
-  if (b) show(q, L.judge([...a.results, ...b.results], q, costPrefs()), jobs.length, a.failed, b.results.length ? 'done' : 'fail');
+  const b = await runAll(checks, (j) => SECOND[j.src](j, q), mine, () => {}, 6);
+  if (b) show(q, L.judge([...a.results, ...b.results], q, costPrefs()), jobs.length, a.failed, crossState(checks, b));
 }
 async function huntTour(q) {
   const mine = ++run, p = costPrefs(), jobs = L.tourPlan(q, today()), a = await firstPass(jobs, mine, 'Confronto tratte, date e ordini…');
   if (!a) return;
   const first = L.solveTour(a.results, q, p, today());
   // Ricontrolla le tratte della soluzione migliore e di quella nell'ordine scelto.
-  const seen = new Set(), checks = [first.best, first.fixed].filter(Boolean).flatMap((t) => t.legs.map((f, i) => ({ f, edge: `${i ? t.order[i - 1] : 'H'}>${t.order[i] ?? 'H'}` })))
-    .map(({ f, edge }) => ({ edge, c: { from: f.out.legs[0].from, to: f.out.legs.at(-1).to, out: f.out.legs[0].dep.slice(0, 10), ret: null } }))
-    .filter((j) => { const k = JSON.stringify(j); return !seen.has(k) && seen.add(k); });
+  const seen = new Set(), legs = [first.best, first.fixed].filter(Boolean).flatMap((t) => t.legs.map((f, i) => ({ f, edge: `${i ? t.order[i - 1] : 'H'}>${t.order[i] ?? 'H'}` })))
+    .map(({ f, edge }) => ({ f, edge, c: { from: f.out.legs[0].from, to: f.out.legs.at(-1).to, out: f.out.legs[0].dep.slice(0, 10), ret: null } }))
+    .filter((j) => { const k = JSON.stringify(j.c); return !seen.has(k) && seen.add(k); });
+  const checks = secondPass(legs.map(({ edge, c }) => ({ edge, c })), legs.map(({ f, edge }) => ({ f, edge })));
   showTour(q, first, jobs.length, a.failed, checks.length ? 'wait' : '');
   $('#results').scrollIntoView({ block: 'start' });
   if (!checks.length) return;
-  const b = await runAll(checks, (j) => fromLm(j, q), mine);
-  if (b) showTour(q, L.solveTour([...a.results, ...b.results], q, p, today()), jobs.length, a.failed, b.results.length ? 'done' : 'fail');
+  const b = await runAll(checks, (j) => SECOND[j.src](j, q), mine, () => {}, 6);
+  if (b) showTour(q, L.solveTour([...a.results, ...b.results], q, p, today()), jobs.length, a.failed, crossState(checks, b));
 }
-const crossNote = (state) => ({ wait: '<p class="hint" role="status">Ricontrollo i prezzi migliori anche su lastminute.com…</p>', done: '', fail: '<div class="msg warn">lastminute.com non ha risposto: i prezzi sono solo di Kiwi.com.</div>' }[state] || '');
+const crossNote = (x) => (x === 'wait' ? '<p class="hint" role="status">Ricontrollo i prezzi migliori su lastminute.com, eDreams e siti delle compagnie…</p>' : x?.length ? `<div class="msg warn">${plural(x.length, 'Fonte che non ha', 'Fonti che non hanno')} risposto: ${esc(x.join(', '))}. Il confronto usa le altre.</div>` : '');
 /** Quanto costa lo stesso volo sull'altro sito. */
-const offersNote = (f) => (f.offers.length > 1 ? `Stesso volo: ${f.offers.map((o) => `${eur(o.price)} su ${o.source}`).join(', ')}.` : `Prezzo di ${f.offers[0].source}.`);
+const offersNote = (f) => { const m = f.offers.find((o) => o.member); return (f.offers.length > 1 ? `Stesso volo: ${f.offers.map((o) => `${eur(o.price)} su ${o.source}`).join(', ')}.` : `Prezzo di ${f.offers[0].source}.`) + (m ? ` Con l’abbonamento a pagamento eDreams Prime: ${eur(m.member)}.` : ''); };
 const failNote = (n) => (n ? `<div class="msg warn">${plural(n, 'ricerca non ha', 'ricerche non hanno')} risposto: potrebbe esserci di meglio. Riprova tra poco.</div>` : '');
 const groundNote = () => (prefs.homes.length > 1 && !prefs.homes.some((h) => h.cost) ? '<div class="msg warn">Non hai indicato quanto spendi per raggiungere gli aeroporti: il confronto tra loro è incompleto. <button type="button" class="link" data-go="preferenze" style="padding:4px 0">Aggiungi i costi</button></div>' : '');
 
@@ -325,32 +341,52 @@ function showTour(q, r, searches, failed, cross) {
   box.replaceChildren(w);
 }
 const auditHtml = (items) => items.map((i) => `<div class="item"><span class="tag ${i.level}">${{ rischio: 'Rischio', attenzione: 'Attenzione', ok: 'A posto' }[i.level]}</span><b>${esc(i.title)}</b><span class="sub">${esc(i.text)}</span></div>`).join('');
-const offerLinks = (f) => f.offers.filter((o) => o.url).map((o, i) => `<a class="${i ? 'second' : 'primary'} btn" target="_blank" rel="noopener" href="${esc(o.url)}">${eur(o.price)} su ${esc(o.source)}</a>`).join('');
-function tourDetail(q, t) {
+const offerLinks = (f, q) => f.offers.filter((o) => o.url).map((o, i) => `<a class="${i ? 'second' : 'primary'} btn" target="_blank" rel="noopener" href="${esc(o.url)}">${eur(o.price)} su ${esc(o.source)}</a>`).join('') + moreLinks(f, q);
+/** Siti che non si possono leggere in automatico: si aprono per il confronto a mano. */
+function moreLinks(f, q) {
+  const o = f.out.legs[0], d = { from: o.from, to: f.out.legs.at(-1).to, out: o.dep.slice(0, 10), ret: f.back?.legs[0].dep.slice(0, 10), adults: q.adults };
+  const links = [...(f.offers.some((x) => x.official) ? [] : officialSites(f)), ['Skyscanner', L.skyscannerLink(d)], ['Google Flights', L.googleLink(d)]];
+  return `<div class="near"><span class="mute">Confronta su:</span>${links.map(([n, u]) => `<a class="chip" target="_blank" rel="noopener" href="${esc(u)}">${esc(n)}</a>`).join('')}</div>`;
+}
+/** Se il volo scelto non è ancora stato controllato sul sito della compagnia, lo fa adesso. */
+async function checkOfficial(flights, q, redraw) {
+  const l = flights.filter((f) => onRyanair(f) && !f.offers.some((o) => o.official));
+  if (!l.length) return;
+  const r = await Promise.allSettled(l.map((f) => fromFr({ f }, q)));
+  let changed = false;
+  l.forEach((f, i) => { const x = r[i].value; if (x?.length) { Object.assign(f, L.merge([...f.offers.map((o) => ({ ...f, ...o })), ...x], costPrefs(), q.adults)[0]); changed = true; } });
+  if (changed) redraw();
+}
+function tourDetail(q, t, again) {
   const p = costPrefs();
   openSheet('Controllo prima di pagare', `<p class="lead" style="margin:8px 0 0">${esc(route(q, t))}, ${esc(tourDates(t))}</p>
     <div class="msg warn">Sono ${t.legs.length} biglietti separati. Prima di comprare il primo, apri tutti i link e verifica che i prezzi siano ancora validi: se un volo salta, gli altri non vengono rimborsati.</div>
-    ${auditHtml(L.airportChanges(t))}${t.legs.map((f, i) => `<h3 style="margin-top:18px">Volo ${i + 1}</h3>${lineOf(f.out)}<div class="sub">${esc(fmtDay(f.out.legs[0].dep))}. ${esc(offersNote(f))}</div><div class="stack">${offerLinks(f)}</div>${auditHtml(L.audit(f, q, p, `Volo ${i + 1}`).filter((x) => x.level !== 'ok'))}`).join('')}
+    ${auditHtml(L.airportChanges(t))}${t.legs.map((f, i) => `<h3 style="margin-top:18px">Volo ${i + 1}</h3>${lineOf(f.out)}<div class="sub">${esc(fmtDay(f.out.legs[0].dep))}. ${esc(offersNote(f))}</div><div class="stack">${offerLinks(f, q)}</div>${auditHtml(L.audit(f, q, p, `Volo ${i + 1}`).filter((x) => x.level !== 'ok'))}`).join('')}
     <div class="row item"><span>Costo reale<br><span class="sub">${split(t.cost)}</span></span><span class="price">${eur(t.cost.total)}</span></div>`);
+  sheetFor = t;
+  if (!again) checkOfficial(t.legs, q, () => { L.retotal(t); if (sheet.open && sheetFor === t) tourDetail(q, t, true); });
 }
 
 // ---------- dettaglio ----------
 const sheet = $('#sheet');
+let sheetFor = null; // cosa mostra il pannello, per non sovrascriverlo con una risposta in ritardo
 function openSheet(title, html) {
+  sheetFor = null;
   sheet.innerHTML = `<div class="row" style="align-items:center"><h2 id="sheet-title" style="margin:0">${esc(title)}</h2><button type="button" class="close" aria-label="Chiudi">✕</button></div>${html}`;
   $('.close', sheet).onclick = () => sheet.close();
   if (!sheet.open) sheet.showModal();
   sheet.scrollTop = 0;
 }
 sheet.addEventListener('click', (e) => { if (e.target === sheet) sheet.close(); });
-function detail(f, q) {
+function detail(f, q, again) {
   const o = f.out.legs[0], z = f.out.legs.at(-1);
-  const google = L.googleLink({ from: o.from, to: z.to, out: o.dep.slice(0, 10), ret: f.back?.legs[0].dep.slice(0, 10) });
   openSheet('Controllo prima di pagare', `<p class="lead" style="margin:8px 0 0">${esc(place(o.from))} → ${esc(f.city)}, ${esc(dates(f))}</p>${lineOf(f.out)}${f.back ? `<div class="item">${lineOf(f.back)}</div>` : ''}
     <div class="row item"><span>Costo reale<br><span class="sub">${split(f.cost)}</span></span><span class="price">${eur(f.cost.total)}</span></div>
     <p class="sub">${esc(offersNote(f))}</p>${auditHtml(L.audit(f, q, costPrefs()))}
-    <div class="stack">${offerLinks(f)}<a class="second btn" target="_blank" rel="noopener" href="${esc(google)}">Confronta su Google Flights</a><button class="second" type="button" id="tomiles">Confronta con le miglia</button></div>
+    <div class="stack">${offerLinks(f, q)}<button class="second" type="button" id="tomiles">Confronta con le miglia</button></div>
     <p class="hint">Prima di pagare ricontrolla prezzo finale, bagagli e nome come sul documento.</p>`);
+  sheetFor = f;
+  if (!again) checkOfficial([f], q, () => { if (sheet.open && sheetFor === f) detail(f, q, true); });
   $('#tomiles', sheet).onclick = () => { sheet.close(); $('#m-cash').value = f.price; go('miglia'); drawMiles(); };
 }
 

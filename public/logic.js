@@ -88,7 +88,7 @@ const flightKey = (f) => [f.out, f.back].filter(Boolean).map((l) => `${l.legs[0]
 export function merge(flights, p, adults) {
   const m = new Map();
   for (const f of flights) {
-    const k = flightKey(f), o = { source: f.source, price: f.price, bags: f.bags, url: f.url, cost: realCost(f, p, adults) };
+    const k = flightKey(f), o = { source: f.source, official: !!f.official, member: f.member || null, noBagInfo: !!f.noBagInfo, price: f.price, bags: f.bags, url: f.url, cost: realCost(f, p, adults) };
     let e = m.get(k);
     if (!e) m.set(k, (e = { ...f, id: k, offers: [] }));
     else {
@@ -99,7 +99,8 @@ export function merge(flights, p, adults) {
     if (i < 0) e.offers.push(o); else if (o.cost.total < e.offers[i].cost.total) e.offers[i] = o;
   }
   for (const e of m.values()) {
-    e.offers.sort((a, b) => a.cost.total - b.cost.total || a.price - b.price);
+    // A parità di costo vince il sito della compagnia: assistenza diretta e nessun intermediario.
+    e.offers.sort((a, b) => a.cost.total - b.cost.total || b.official - a.official || a.price - b.price);
     const { price, bags, url, cost } = e.offers[0];
     Object.assign(e, { price, bags, url, cost });
   }
@@ -204,6 +205,12 @@ export function solveTour(results, q, p, today) {
   const seen = new Map(), list = trips.filter((t) => { const k = t.legs[0].id, n = seen.get(k) || 0; seen.set(k, n + 1); return n < 2; }).slice(0, 12);
   return { best: trips[0] || null, fixed: trips.find((t) => t.fixed) || null, list };
 }
+/** Ricalcola il totale dopo che il prezzo di una tratta è cambiato (il tragitto resta uguale). */
+export function retotal(t) {
+  const ticket = t.legs.reduce((s, f) => s + f.cost.ticket, 0), bag = t.legs.reduce((s, f) => s + f.cost.bag, 0);
+  t.cost = { ...t.cost, ticket, bag, total: Math.round(ticket + bag + t.cost.ground) };
+  return t;
+}
 /** Tappe in cui si arriva in un aeroporto e si riparte da un altro. */
 export const airportChanges = (t) => t.legs.slice(1).map((f, i) => [t.legs[i].out.legs.at(-1).to, f.out.legs[0].from]).filter(([a, b]) => a !== b)
   .map(([a, b]) => ({ level: 'attenzione', title: `Arrivi a ${a} ma riparti da ${b}`, text: 'Metti in conto tempo e costo dello spostamento: non sono nel totale.' }));
@@ -242,11 +249,20 @@ export function audit(f, q, p, name = 'Volo') {
   const c = realCost(f, p, q.adults);
   if (c.missing) add('attenzione', 'Bagaglio non incluso', `Nel totale ho aggiunto la tua stima di € ${Math.round(c.bag)}: il costo vero lo vedi prima di pagare.`);
   else if (p.bag !== 'zaino') add('ok', 'Il bagaglio che ti serve risulta incluso', 'Ricontrolla dimensioni e peso prima di pagare.');
-  if (f.airlines.length === 1) add('ok', `Tutto con ${f.airlines[0]}`, 'Prima di comprare confronta il prezzo sul suo sito: può costare meno e l’assistenza è diretta.');
+  const off = f.offers?.find((o) => o.official), ag = f.offers?.find((o) => !o.official);
+  if (off && ag && off.price < ag.price - 0.5) add('ok', 'Conviene comprare dalla compagnia', `Sul sito ufficiale risparmi € ${Math.round(ag.price - off.price)} rispetto a ${ag.source}, con assistenza diretta.`);
+  else if (off && ag && off.price <= ag.price + 0.5) add('ok', 'Sul sito della compagnia costa uguale', 'Meglio comprare lì: l’assistenza è diretta e non c’è un intermediario.');
+  else if (off && ag) add('attenzione', `Dalla compagnia costa € ${Math.round(off.price - ag.price)} in più`, `${ag.source} è più economico, ma per cambi e rimborsi dovrai passare dall’agenzia.`);
+  else if (f.airlines.length === 1) add('attenzione', `Controlla anche il sito di ${f.airlines[0]}`, 'Non posso leggere il suo prezzo in automatico: può costare meno e l’assistenza è diretta.');
   const order = { rischio: 0, attenzione: 1, ok: 2 };
   return items.sort((a, b) => order[a.level] - order[b.level]);
 }
 
+const compact = (d) => d.slice(2).replaceAll('-', '');
+/** Skyscanner non ha un accesso pubblico ai prezzi: si apre la sua ricerca già compilata. */
+export function skyscannerLink({ from, to, out, ret, adults = 1 }) {
+  return `https://www.skyscanner.it/transport/flights/${from.toLowerCase()}/${to.toLowerCase()}/${compact(out)}/${ret ? `${compact(ret)}/` : ''}?adultsv2=${adults}&cabinclass=economy&rtn=${ret ? 1 : 0}`;
+}
 export function googleLink({ from, to, out, ret }) {
   return `https://www.google.com/travel/flights?hl=it&curr=EUR&q=${encodeURIComponent(`Flights from ${from} to ${to} on ${out}${ret ? ` through ${ret}` : ' one way'}`)}`;
 }

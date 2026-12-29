@@ -12,8 +12,9 @@ Nessuna chiave, nessuna registrazione, nessuna password.
 
 ## Come funziona
 
-- Le ricerche partono dal telefono verso il servizio pubblico di Kiwi.com (`mcp.kiwi.com`). Le soluzioni migliori vengono ricontrollate su quello di lastminute.com (`mcp.lastminute.com`): lo stesso volo può avere prezzi diversi.
-- Il server (Cloudflare Workers) serve solo agli avvisi: ricontrolla i viaggi salvati ogni mattina e manda una notifica se il costo reale scende.
+- Le ricerche partono dal telefono verso il servizio pubblico di Kiwi.com (`mcp.kiwi.com`). Le soluzioni migliori vengono ricontrollate su lastminute.com (`mcp.lastminute.com`) ed eDreams: lo stesso volo può avere prezzi diversi.
+- I voli diretti Ryanair vengono controllati anche sul sito Ryanair; a parità di prezzo l'app consiglia la compagnia. Le altre compagnie, Skyscanner e Google Flights non hanno un accesso pubblico ai prezzi: l'app offre i link per confrontare a mano.
+- Il server (Cloudflare Workers) serve agli avvisi e a inoltrare le ricerche a eDreams, che non risponde ai browser. Per gli avvisi ricontrolla i viaggi salvati ogni mattina e manda una notifica se il costo reale scende.
 - Le preferenze restano sul telefono; creando un avviso vengono salvati sul server il viaggio, i costi indicati e un codice casuale del dispositivo.
 
 ## Installazione
@@ -24,8 +25,9 @@ Poi apri l'indirizzo `….workers.dev` dal telefono e scegli *Aggiungi a scherma
 
 ## Limiti
 
-- I due servizi sono gratuiti e oggi non chiedono chiavi, ma non hanno limiti d'uso pubblicati: potrebbero cambiare o essere limitati.
-- Kiwi.com e lastminute.com sono agenzie: possono non avere tutte le compagnie e il prezzo può differire da quello del sito ufficiale.
+- Il controllo su Ryanair usa un servizio non documentato, che può cambiare senza preavviso.
+- I servizi usati sono gratuiti e oggi non chiedono chiavi, ma non hanno limiti d'uso pubblicati: potrebbero cambiare o essere limitati.
+- Kiwi.com, lastminute.com ed eDreams sono agenzie: possono non avere tutte le compagnie e il prezzo può differire da quello del sito ufficiale.
 - Ogni ricerca restituisce al massimo 15 voli; per questo l'app ne fa diverse.
 - Bagagli e tragitti sono stime inserite da te.
 - Massimo 5 avvisi per telefono e 20 in totale. Non disponibili per i viaggi a più tappe.
