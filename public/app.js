@@ -2,7 +2,6 @@ import { BY_CODE } from './airports.js';
 import * as L from './logic.js';
 import { search } from './kiwi.js';
 import { lastminute } from './lastminute.js';
-import { edreams } from './edreams.js';
 import { ryanair, onRyanair, officialSites } from './compagnie.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -197,18 +196,16 @@ async function cached(kind, args, fn) {
 }
 const fromKiwi = (job) => cached('k', job.args, () => search(job.args));
 const fromLm = (job, q) => cached('l', [job.c, q.adults, q.stops], () => lastminute(job.c, q));
-const fromEd = (job, q) => cached('e', [job.c, q.adults], () => edreams(job.c, q, device));
 const fromFr = (job, q) => cached('r', [job.f.id, q.adults], () => ryanair(job.f, q.adults));
-const SECOND = { lm: fromLm, ed: fromEd, fr: fromFr };
-/** Per ogni combinazione: lastminute, eDreams (solo le prime, passa dal nostro server) e il sito Ryanair se il volo è suo. */
+const SECOND = { lm: fromLm, fr: fromFr };
+/** Per ogni combinazione: lastminute e il sito Ryanair se il volo è suo. */
 function secondPass(checks, flights) {
   const seen = new Set();
-  return [...checks.map((c) => ({ ...c, src: 'lm' })), ...checks.slice(0, 4).map((c) => ({ ...c, src: 'ed' })),
-    ...flights.filter(({ f }) => onRyanair(f) && !seen.has(f.id) && seen.add(f.id)).slice(0, 8).map((x) => ({ ...x, src: 'fr' }))];
+  return [...checks.map((c) => ({ ...c, src: 'lm' })), ...flights.filter(({ f }) => onRyanair(f) && !seen.has(f.id) && seen.add(f.id)).slice(0, 8).map((x) => ({ ...x, src: 'fr' }))];
 }
 const crossState = (jobs, b) => {
   const miss = [...new Set(jobs.map((j) => j.src))].filter((k) => !b.results.some((r) => r.job.src === k));
-  return miss.map((k) => ({ lm: 'lastminute.com', ed: 'eDreams', fr: 'il sito Ryanair' }[k]));
+  return miss.map((k) => ({ lm: 'lastminute.com', fr: 'il sito Ryanair' }[k]));
 };
 /** Esegue le ricerche quattro alla volta. Restituisce null se nel frattempo ne è partita un'altra. */
 async function runAll(jobs, fn, mine, tick = () => {}, width = 4) {
@@ -254,9 +251,9 @@ async function huntTour(q) {
   const b = await runAll(checks, (j) => SECOND[j.src](j, q), mine, () => {}, 6);
   if (b) showTour(q, L.solveTour([...a.results, ...b.results], q, p, today()), jobs.length, a.failed, crossState(checks, b));
 }
-const crossNote = (x) => (x === 'wait' ? '<p class="hint" role="status">Ricontrollo i prezzi migliori su lastminute.com, eDreams e siti delle compagnie…</p>' : x?.length ? `<div class="msg warn">${plural(x.length, 'Fonte che non ha', 'Fonti che non hanno')} risposto: ${esc(x.join(', '))}. Il confronto usa le altre.</div>` : '');
+const crossNote = (x) => (x === 'wait' ? '<p class="hint" role="status">Ricontrollo i prezzi migliori su lastminute.com e sul sito Ryanair…</p>' : x?.length ? `<div class="msg warn">Nessuna risposta da ${esc(x.join(' e da '))}: il confronto usa le altre fonti.</div>` : '');
 /** Quanto costa lo stesso volo sull'altro sito. */
-const offersNote = (f) => { const m = f.offers.find((o) => o.member); return (f.offers.length > 1 ? `Stesso volo: ${f.offers.map((o) => `${eur(o.price)} su ${o.source}`).join(', ')}.` : `Prezzo di ${f.offers[0].source}.`) + (m ? ` Con l’abbonamento a pagamento eDreams Prime: ${eur(m.member)}.` : ''); };
+const offersNote = (f) => (f.offers.length > 1 ? `Stesso volo: ${f.offers.map((o) => `${eur(o.price)} su ${o.source}`).join(', ')}.` : `Prezzo di ${f.offers[0].source}.`);
 const failNote = (n) => (n ? `<div class="msg warn">${plural(n, 'ricerca non ha', 'ricerche non hanno')} risposto: potrebbe esserci di meglio. Riprova tra poco.</div>` : '');
 const groundNote = () => (prefs.homes.length > 1 && !prefs.homes.some((h) => h.cost) ? '<div class="msg warn">Non hai indicato quanto spendi per raggiungere gli aeroporti: il confronto tra loro è incompleto. <button type="button" class="link" data-go="preferenze" style="padding:4px 0">Aggiungi i costi</button></div>' : '');
 

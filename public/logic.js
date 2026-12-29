@@ -88,7 +88,7 @@ const flightKey = (f) => [f.out, f.back].filter(Boolean).map((l) => `${l.legs[0]
 export function merge(flights, p, adults) {
   const m = new Map();
   for (const f of flights) {
-    const k = flightKey(f), o = { source: f.source, official: !!f.official, member: f.member || null, noBagInfo: !!f.noBagInfo, price: f.price, bags: f.bags, url: f.url, cost: realCost(f, p, adults) };
+    const k = flightKey(f), o = { source: f.source, official: !!f.official, price: f.price, bags: f.bags, url: f.url, cost: realCost(f, p, adults) };
     let e = m.get(k);
     if (!e) m.set(k, (e = { ...f, id: k, offers: [] }));
     else {
