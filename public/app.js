@@ -390,7 +390,7 @@ async function loadWatches() {
       const c = document.createElement('div'), h = x.history.map((v) => v[1]); c.className = 'card';
       c.innerHTML = `<div class="row"><b>${esc(x.q.from.join(', '))} → ${esc(destName(x.q))}</b><span class="price">${h.length ? eur(h.at(-1)) : ''}</span></div>
         <div class="sub">${esc(when(x.q))}, ${plural(x.q.adults, 'adulto', 'adulti')}${x.target ? `. Soglia ${eur(x.target)}` : ''}<br>${x.ended ? 'Concluso: la data è passata.' : x.found ? `Ora: da ${esc(place(x.found.from))} per ${esc(x.found.city)}, ${esc(fmtDay(x.found.out))}${x.found.ret ? ` – ${esc(fmtDay(x.found.ret))}` : ''}.` : ''}${h.length > 1 ? ` Minimo visto ${eur(Math.min(...h))}.` : ''}</div>
-        ${x.error ? `<div class="msg warn">${esc(x.error)}</div>` : ''}<button type="button" class="link">Elimina</button>`;
+        ${x.found && !x.ended ? `<div class="sub">Prezzo di ${esc(x.found.source || 'Kiwi.com')}.${x.second ? ' Il ricontrollo su lastminute.com non è riuscito.' : ''}</div>` : ''}${x.error ? `<div class="msg warn">${esc(x.error)}</div>` : ''}<button type="button" class="link">Elimina</button>`;
       $('.link', c).onclick = (e) => busy(e.target, async () => { await api(`watches/${x.id}`, { method: 'DELETE' }); c.remove(); });
       el.append(c);
     }
