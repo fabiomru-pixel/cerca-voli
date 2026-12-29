@@ -296,7 +296,7 @@ function show(q, r, searches, failed, cross) {
     const max = Math.max(...wk.map((x) => x.best)), s = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('it-IT', { day: 'numeric', month: 'short', timeZone: 'UTC' });
     $('#weeks', w).innerHTML = `<div class="card" style="margin-top:14px"><h3>Quando conviene partire</h3><div class="bars">${r.weeks.map((x) => `<div><span>${s(x.from).split(' ')[0]}–${s(x.to)}</span>${x.best == null ? '<span class="mute">nessun volo</span><span></span>' : `<i style="width:${Math.max(3, (x.best / max) * 100)}%"></i><span>${eur(x.best)}</span>`}</div>`).join('')}</div><p class="sub">Costo reale più basso per periodo di partenza.</p></div>`;
   }
-  $('#watch', w).onclick = () => watchSheet(q, f.cost.total);
+  $('#watch', w).onclick = () => watchSheet(q, (f.offers.find((o) => o.source === 'Kiwi.com') || f).cost.total);
   box.replaceChildren(w);
 }
 
@@ -371,7 +371,7 @@ async function busy(btn, fn) { btn.disabled = true; try { await fn(); } catch (e
 const destName = (q) => (q.to === 'ANY' ? 'ovunque' : [...new Set(q.to.map((c) => BY_CODE.get(c)?.city || c))].join(', '));
 const when = (q) => (q.weekend ? `weekend di ${monthName(q.month)}, almeno ${plural(q.minNights, 'notte', 'notti')}` : q.month ? `${monthName(q.month)}${q.rt ? `, da ${q.minNights} a ${q.maxNights} notti` : ''}` : `${fmtDay(q.out)}${q.ret ? ` – ${fmtDay(q.ret)}` : ''}`);
 function watchSheet(q, best) {
-  openSheet('Nuovo avviso', `<p class="lead">${esc(q.from.join(', '))} → ${esc(destName(q))}, ${esc(when(q))}</p><form id="wform"><div class="field"><label for="w-t">Avvisami quando il costo reale scende sotto (€)</label><input id="w-t" type="number" inputmode="numeric" min="1" value="${Math.max(1, Math.floor(best * 0.9))}"></div><button class="primary" type="submit" style="margin-top:12px">Crea avviso</button></form><p class="sub">Ti avviso anche con un calo del 10% rispetto a oggi.</p>`);
+  openSheet('Nuovo avviso', `<p class="lead">${esc(q.from.join(', '))} → ${esc(destName(q))}, ${esc(when(q))}</p><form id="wform"><div class="field"><label for="w-t">Avvisami quando il costo reale scende sotto (€)</label><input id="w-t" type="number" inputmode="numeric" min="1" value="${Math.max(1, Math.floor(best * 0.9))}"></div><button class="primary" type="submit" style="margin-top:12px">Crea avviso</button></form><p class="sub">Ti avviso anche con un calo del 10% rispetto a oggi. L’avviso segue i prezzi di Kiwi.com (ora ${eur(best)}): quando arriva, rifai la ricerca per vedere se lastminute.com costa meno.</p>`);
   $('#wform', sheet).onsubmit = (e) => {
     e.preventDefault();
     busy($('.primary', sheet), async () => { await api('watches', { body: { q, p: costPrefs(), target: Math.round(+$('#w-t', sheet).value) || null } }); sheet.close(); go('avvisi'); toast('Avviso creato.'); });
@@ -390,7 +390,7 @@ async function loadWatches() {
       const c = document.createElement('div'), h = x.history.map((v) => v[1]); c.className = 'card';
       c.innerHTML = `<div class="row"><b>${esc(x.q.from.join(', '))} → ${esc(destName(x.q))}</b><span class="price">${h.length ? eur(h.at(-1)) : ''}</span></div>
         <div class="sub">${esc(when(x.q))}, ${plural(x.q.adults, 'adulto', 'adulti')}${x.target ? `. Soglia ${eur(x.target)}` : ''}<br>${x.ended ? 'Concluso: la data è passata.' : x.found ? `Ora: da ${esc(place(x.found.from))} per ${esc(x.found.city)}, ${esc(fmtDay(x.found.out))}${x.found.ret ? ` – ${esc(fmtDay(x.found.ret))}` : ''}.` : ''}${h.length > 1 ? ` Minimo visto ${eur(Math.min(...h))}.` : ''}</div>
-        ${x.found && !x.ended ? `<div class="sub">Prezzo di ${esc(x.found.source || 'Kiwi.com')}.${x.second ? ' Il ricontrollo su lastminute.com non è riuscito.' : ''}</div>` : ''}${x.error ? `<div class="msg warn">${esc(x.error)}</div>` : ''}<button type="button" class="link">Elimina</button>`;
+        ${x.error ? `<div class="msg warn">${esc(x.error)}</div>` : ''}<button type="button" class="link">Elimina</button>`;
       $('.link', c).onclick = (e) => busy(e.target, async () => { await api(`watches/${x.id}`, { method: 'DELETE' }); c.remove(); });
       el.append(c);
     }

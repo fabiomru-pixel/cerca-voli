@@ -97,7 +97,7 @@ test('server: dati controllati e avvisi separati per telefono', async () => {
   assert.equal((await call(env, 'GET', '/api/watches', null, 'x')).s, 401);
   for (const bad of [{ from: ['../x'] }, { to: [] }, { out: day(-3), ret: day(2) }, { ret: day(1) }, { adults: 1.5 }]) assert.equal((await call(env, 'POST', '/api/watches', { q: { ...q0(), ...bad } })).s, 400, JSON.stringify(bad));
   const w = await call(env, 'POST', '/api/watches', { q: q0(), p: { ...P, ground: { PSA: 20 } }, target: 90 });
-  assert.equal(w.b.found.total, 100); assert.match(w.b.second, /lastminute.*503/);
+  assert.equal(w.b.found.total, 100);
   assert.equal((await call(env, 'GET', '/api/watches')).b.watches.length, 1);
   assert.equal((await call(env, 'GET', '/api/watches', null, DEV2)).b.watches.length, 0);
   await call(env, 'DELETE', `/api/watches/${w.b.id}`, null, DEV2);

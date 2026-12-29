@@ -29,6 +29,7 @@ Poi apri l'indirizzo `….workers.dev` dal telefono e scegli *Aggiungi a scherma
 - Ogni ricerca restituisce al massimo 15 voli; per questo l'app ne fa diverse.
 - Bagagli e tragitti sono stime inserite da te.
 - Massimo 5 avvisi per telefono e 20 in totale. Non disponibili per i viaggi a più tappe.
+- Gli avvisi seguono solo i prezzi di Kiwi.com: lastminute.com rifiuta le ricerche fatte dai server.
 
 ## Sviluppo
 

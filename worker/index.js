@@ -1,7 +1,6 @@
 // Server di Cerca Voli: serve solo agli avvisi. Le ricerche partono direttamente dal telefono verso Kiwi.com e lastminute.com.
 import { vapidPublicKey, sendPush, validEndpoint } from './push.js';
 import { search, baseArgs, rangeArgs, exactArgs } from '../public/kiwi.js';
-import { lastminute } from '../public/lastminute.js';
 import { merge, monthEnd } from '../public/logic.js';
 
 const PER_DEVICE = 5, TOTAL = 20, PER_RUN = 10;
@@ -55,18 +54,12 @@ async function check(w) {
   const flights = await search({ ...baseArgs(q), ...(q.month ? rangeArgs(q, start, monthEnd(q.month)) : exactArgs(q)) });
   w.last = Date.now();
   if (!flights.length) { w.error = 'Nessun volo trovato'; return null; }
-  const top = (l) => merge(l, p, q.adults).sort((a, b) => a.cost.total - b.cost.total)[0];
-  let f = top(flights);
-  const from = f.out.legs[0].from;
-  w.second = null;
-  // Seconda fonte: se non risponde resta valido il prezzo di Kiwi.com.
-  if (!f.back || f.back.legs.at(-1).to === from) try {
-    f = top([...flights, ...await lastminute({ from, to: f.out.legs.at(-1).to, out: f.out.legs[0].dep.slice(0, 10), ret: f.back?.legs[0].dep.slice(0, 10) || null }, q)]);
-  } catch (e) { w.second = e.message; }
+  // Solo Kiwi.com: lastminute.com accetta le ricerche dal telefono ma rifiuta quelle dai server (403).
+  const f = merge(flights, p, q.adults).sort((a, b) => a.cost.total - b.cost.total)[0];
   const best = { f, total: f.cost.total };
   w.error = null; w.base ??= best.total;
   w.history = [...w.history, [w.last, best.total]].slice(-90);
-  w.found = { total: best.total, from: best.f.out.legs[0].from, city: best.f.city, out: best.f.out.legs[0].dep.slice(0, 10), ret: best.f.back?.legs[0].dep.slice(0, 10) || null, url: best.f.url, source: best.f.offers[0].source };
+  w.found = { total: best.total, from: best.f.out.legs[0].from, city: best.f.city, out: best.f.out.legs[0].dep.slice(0, 10), ret: best.f.back?.legs[0].dep.slice(0, 10) || null, url: best.f.url };
   return best.total;
 }
 
