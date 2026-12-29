@@ -1,10 +1,9 @@
-// Anteprima con prezzi FINTI, per provare l'interfaccia: node test/serve.mjs → http://localhost:8899 (password prova-12345)
+// Anteprima locale con prezzi reali di Kiwi.com: node test/serve.mjs → http://localhost:8899
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import worker from '../worker/index.js';
-import { kv, fakeFetch } from './fake.js';
-globalThis.fetch = fakeFetch();
-const env = { DB: kv(), APP_PASSWORD: 'prova-12345', SERPAPI_KEY: 'x', TRAVELPAYOUTS_TOKEN: process.env.TP };
+import { kv } from './fake.js';
+const env = { DB: kv() };
 const T = { js: 'text/javascript', css: 'text/css', html: 'text/html', png: 'image/png', webmanifest: 'application/manifest+json' };
 http.createServer(async (q, s) => {
   const path = new URL(q.url, 'http://x').pathname;

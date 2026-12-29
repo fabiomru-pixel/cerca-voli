@@ -1,6 +1,6 @@
 // La rete ha la precedenza: gli aggiornamenti arrivano subito, la copia serve solo offline.
-const CACHE = 'app-v1';
-const FILES = ['/', '/app.css', '/app.js', '/logic.js', '/airports.js', '/manifest.webmanifest', '/icons/icon-192.png'];
+const CACHE = 'app-v2';
+const FILES = ['/', '/app.css', '/app.js', '/logic.js', '/kiwi.js', '/airports.js', '/manifest.webmanifest', '/icons/icon-192.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((k) => Promise.all(k.filter((x) => x.startsWith('app-') && x !== CACHE).map((x) => caches.delete(x)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', (e) => {
@@ -13,8 +13,8 @@ self.addEventListener('push', (e) => {
   e.waitUntil((async () => {
     let n = { title: 'Cerca Voli', text: 'Notifiche attive. Ti avviso qui quando un prezzo scende.' };
     try {
-      const pw = await (await (await caches.open('segreto')).match('/_pw')).text();
-      const r = await fetch('/api/alerts', { headers: { 'x-password': encodeURIComponent(pw) } });
+      const dev = await (await (await caches.open('segreto')).match('/_dev')).text();
+      const r = await fetch('/api/watches', { headers: { 'x-device': dev } });
       const a = (await r.json()).alerts?.[0];
       if (a && Date.now() - a.t < 2 * 864e5) n = a;
     } catch { n = { title: 'Cerca Voli', text: 'Novità sui tuoi avvisi: apri l’app.' }; }

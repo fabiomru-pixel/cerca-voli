@@ -12,16 +12,13 @@
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
-<header class="top"><h1>Cerca Voli</h1><button id="quota" class="quota" type="button" data-go="impostazioni" hidden></button></header>
+<header class="top"><h1>Cerca Voli</h1></header>
 <main>
 <section id="cerca">
   <form id="form" autocomplete="off">
-    <div class="route">
-      <div class="field"><label for="from">Da</label><input id="from" placeholder="Città o codice" role="combobox" aria-expanded="false" aria-controls="from-list" required><ul id="from-list" class="sugg" hidden></ul></div>
-      <button type="button" id="swap" class="swap" aria-label="Inverti partenza e destinazione">⇅</button>
-      <div class="field"><label for="to">A</label><input id="to" placeholder="Città o codice" role="combobox" aria-expanded="false" aria-controls="to-list" required><ul id="to-list" class="sugg" hidden></ul></div>
-    </div>
-    <div id="near" class="near" hidden></div>
+    <div class="field"><label id="fromlab">Parti da</label><div id="origins" class="near" style="margin:0" role="group" aria-labelledby="fromlab"></div></div>
+    <div class="field" style="margin-top:14px"><label for="to">Vai a</label><input id="to" placeholder="Città o codice aeroporto" role="combobox" aria-expanded="false" aria-controls="to-list"><ul id="to-list" class="sugg" hidden></ul></div>
+    <div class="near"><button type="button" class="chip" id="any" aria-pressed="false">Ovunque costi meno</button></div>
     <div class="segs">
       <div class="seg" role="radiogroup" aria-label="Tipo di viaggio"><label><input type="radio" name="trip" value="rt" checked><span>Andata e ritorno</span></label><label><input type="radio" name="trip" value="ow"><span>Solo andata</span></label></div>
       <div class="seg" role="radiogroup" aria-label="Date"><label><input type="radio" name="mode" value="flex" checked><span>Date flessibili</span></label><label><input type="radio" name="mode" value="exact"><span>Date precise</span></label></div>
@@ -35,24 +32,18 @@
       <div class="field"><label for="out">Andata</label><input id="out" type="date"></div>
       <div class="field" data-rt><label for="ret">Ritorno</label><input id="ret" type="date"></div>
     </div>
-    <details class="more"><summary>Passeggeri, scali, bagagli</summary>
-      <div class="grid">
-        <div class="field"><label for="adults">Adulti</label><input id="adults" type="number" inputmode="numeric" min="1" max="9" value="1"></div>
-        <div class="field"><label for="stops">Scali</label><select id="stops"><option value="">Qualsiasi</option><option value="0">Solo diretti</option><option value="1" selected>Massimo 1</option><option value="2">Massimo 2</option></select></div>
-        <div class="field"><label for="bags">Bagagli a mano</label><input id="bags" type="number" inputmode="numeric" min="0" max="9" value="0"></div>
-        <div class="field"><label for="maxHours">Durata max per tratta (ore)</label><input id="maxHours" type="number" inputmode="numeric" min="1" max="60" placeholder="Nessun limite"></div>
-        <div class="field wide"><label for="radius">Aeroporti vicini entro</label><select id="radius"><option value="0">Non cercarli</option><option value="100" selected>100 km</option><option value="200">200 km</option><option value="300">300 km</option></select></div>
-      </div>
-    </details>
-    <button class="primary" id="go" type="submit"></button>
-    <p id="cost" class="hint"></p>
+    <div class="grid" style="margin-top:12px">
+      <div class="field"><label for="adults">Adulti</label><input id="adults" type="number" inputmode="numeric" min="1" max="9" value="1"></div>
+      <div class="field"><label for="stops">Scali</label><select id="stops"><option value="">Qualsiasi</option><option value="0">Solo diretti</option><option value="1" selected>Massimo 1</option><option value="2">Massimo 2</option></select></div>
+    </div>
+    <button class="primary" id="go" type="submit" style="margin-top:16px">Trova il massimo risparmio</button>
   </form>
   <div id="results" aria-live="polite"></div>
 </section>
 
 <section id="avvisi" hidden>
   <h2>Avvisi di prezzo</h2>
-  <p class="lead">Ogni mattina il server controlla le rotte salvate e ti avvisa quando conviene comprare.</p>
+  <p class="lead">Ogni mattina il server ricontrolla i viaggi salvati e ti avvisa se il costo reale scende.</p>
   <div id="pushbox"></div><div id="watches"></div><div id="alerts"></div>
 </section>
 
@@ -73,18 +64,21 @@
   <div id="miles-out" aria-live="polite"></div>
 </section>
 
-<section id="impostazioni" hidden>
-  <h2>Impostazioni</h2>
-  <form id="login" class="card"><div class="field"><label for="password">Password dell’app</label><input id="password" type="password" autocomplete="current-password" required></div><button class="primary" type="submit">Salva e collega</button></form>
-  <div id="status" aria-live="polite"></div>
-  <details class="more"><summary>Da dove arrivano i prezzi</summary>
-    <p><b>Prezzi attuali:</b> Google Flights tramite SerpApi. Ogni controllo consuma una ricerca del tuo piano.</p>
-    <p><b>Calendario:</b> prezzi di Google Flights tramite SerpApi, da 1 a 3 ricerche per mese. Se colleghi Travelpayouts usa invece le tariffe viste di recente su Aviasales: non consumano ricerche, ma possono avere alcuni giorni.</p>
-    <p>Se una fonte non risponde, l’app lo dice. Non stima e non inventa prezzi.</p>
-  </details>
+<section id="preferenze" hidden>
+  <h2>Preferenze</h2>
+  <p class="lead">Servono a calcolare il costo reale di ogni volo, non solo il biglietto. Restano su questo telefono.</p>
+  <div class="card"><h3>I tuoi aeroporti</h3><p class="sub">Il primo è quello abituale. Indica quanto spendi in tutto, andata e ritorno, tra casa e aeroporto: treno, carburante, parcheggio.</p>
+    <div id="homes"></div>
+    <div class="field" style="margin-top:12px"><label for="add">Aggiungi un aeroporto (massimo 4)</label><input id="add" placeholder="Città o codice" role="combobox" aria-expanded="false" aria-controls="add-list"><ul id="add-list" class="sugg" hidden></ul></div>
+    <div id="suggest" class="near"></div></div>
+  <div class="card"><h3>Bagaglio</h3>
+    <div class="field"><label for="bag">Con cosa viaggi di solito</label><select id="bag"><option value="zaino">Zaino piccolo sotto il sedile</option><option value="cabina">Bagaglio a mano in cabina</option><option value="stiva">Valigia in stiva</option></select></div>
+    <div class="grid" style="margin-top:12px"><div class="field"><label for="cabinCost">Bagaglio a mano, a/r (€)</label><input id="cabinCost" type="number" inputmode="decimal" min="0" max="1000"></div><div class="field"><label for="holdCost">Valigia in stiva, a/r (€)</label><input id="holdCost" type="number" inputmode="decimal" min="0" max="1000"></div></div>
+    <p class="sub">Sono stime a persona, usate solo quando la tariffa non include quel bagaglio. Correggile in base alla tua esperienza.</p></div>
+  <details class="more"><summary>Da dove arrivano i prezzi</summary><p>Dal servizio pubblico di ricerca di Kiwi.com, che confronta molte compagnie, low cost comprese, e combina anche compagnie diverse. Non servono chiavi né registrazione. Kiwi.com è un’agenzia: per un volo di una sola compagnia controlla sempre anche il prezzo sul sito ufficiale.</p></details>
 </section>
 </main>
-<nav class="tabs" aria-label="Sezioni"><button data-go="cerca" type="button">Cerca</button><button data-go="avvisi" type="button">Avvisi</button><button data-go="miglia" type="button">Miglia</button><button data-go="impostazioni" type="button">Impostazioni</button></nav>
+<nav class="tabs" aria-label="Sezioni"><button data-go="cerca" type="button">Cerca</button><button data-go="avvisi" type="button">Avvisi</button><button data-go="miglia" type="button">Miglia</button><button data-go="preferenze" type="button">Preferenze</button></nav>
 <dialog id="sheet" aria-labelledby="sheet-title"></dialog>
 <div id="toast" role="status"></div>
 <script type="module" src="/app.js"></script>

@@ -1,6 +1,6 @@
 {
   "name": "cerca-voli",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,18 +10,5 @@
   },
   "devDependencies": {
     "wrangler": "^4.177.0"
-  },
-  "cloudflare": {
-    "bindings": {
-      "APP_PASSWORD": {
-        "description": "Password dell'app, scelta da te: almeno 8 caratteri"
-      },
-      "SERPAPI_KEY": {
-        "description": "Chiave di serpapi.com. Se non l'hai ancora, scrivi: dopo"
-      },
-      "TRAVELPAYOUTS_TOKEN": {
-        "description": "Token di travelpayouts.com. Se non l'hai ancora, scrivi: dopo"
-      }
-    }
   }
 }
