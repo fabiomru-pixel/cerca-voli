@@ -1,9 +1,10 @@
-// Server di Cerca Voli: serve solo agli avvisi. Le ricerche partono direttamente dal telefono verso Kiwi.com.
+// Server di Cerca Voli: serve solo agli avvisi. Le ricerche partono direttamente dal telefono verso Kiwi.com e lastminute.com.
 import { vapidPublicKey, sendPush, validEndpoint } from './push.js';
 import { search, baseArgs, rangeArgs, exactArgs } from '../public/kiwi.js';
-import { realCost, monthEnd } from '../public/logic.js';
+import { lastminute } from '../public/lastminute.js';
+import { merge, monthEnd } from '../public/logic.js';
 
-const PER_DEVICE = 5, TOTAL = 20;
+const PER_DEVICE = 5, TOTAL = 20, PER_RUN = 10;
 class Bad extends Error { constructor(msg, status = 400) { super(msg); this.status = status; } }
 const json = (b, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
 const today = () => new Date().toISOString().slice(0, 10);
@@ -22,7 +23,8 @@ export function cleanQuery(b) {
   const q = { from: codes(b.from, 5), to: b.to === 'ANY' ? 'ANY' : codes(b.to, 8), rt: b.rt !== false, adults: int(b.adults, 1, 1, 9), stops: int(b.stops, null, 0, 3) };
   if (b.month) {
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(b.month)) throw new Bad('Mese non valido.');
-    q.month = b.month; q.minNights = int(b.minNights, 3, 0, 30); q.maxNights = int(b.maxNights, 7, 0, 30);
+    q.month = b.month; q.weekend = b.weekend === true && q.rt;
+    q.minNights = int(b.minNights, 3, 0, 30); q.maxNights = int(b.maxNights, 7, 0, 30);
     if (q.minNights > q.maxNights) throw new Bad('Le notti minime superano le massime.');
   } else {
     q.out = date(b.out); q.ret = q.rt ? date(b.ret) : null;
@@ -53,17 +55,25 @@ async function check(w) {
   const flights = await search({ ...baseArgs(q), ...(q.month ? rangeArgs(q, start, monthEnd(q.month)) : exactArgs(q)) });
   w.last = Date.now();
   if (!flights.length) { w.error = 'Nessun volo trovato'; return null; }
-  const best = flights.map((f) => ({ f, total: realCost(f, p, q.adults).total })).sort((a, b) => a.total - b.total)[0];
+  const top = (l) => merge(l, p, q.adults).sort((a, b) => a.cost.total - b.cost.total)[0];
+  let f = top(flights);
+  const from = f.out.legs[0].from;
+  // Seconda fonte: se non risponde resta valido il prezzo di Kiwi.com.
+  if (!f.back || f.back.legs.at(-1).to === from) try {
+    f = top([...flights, ...await lastminute({ from, to: f.out.legs.at(-1).to, out: f.out.legs[0].dep.slice(0, 10), ret: f.back?.legs[0].dep.slice(0, 10) || null }, q)]);
+  } catch (e) { console.warn(e.message); }
+  const best = { f, total: f.cost.total };
   w.error = null; w.base ??= best.total;
   w.history = [...w.history, [w.last, best.total]].slice(-90);
-  w.found = { total: best.total, from: best.f.out.legs[0].from, city: best.f.city, out: best.f.out.legs[0].dep.slice(0, 10), ret: best.f.back?.legs[0].dep.slice(0, 10) || null, url: best.f.url };
+  w.found = { total: best.total, from: best.f.out.legs[0].from, city: best.f.city, out: best.f.out.legs[0].dep.slice(0, 10), ret: best.f.back?.legs[0].dep.slice(0, 10) || null, url: best.f.url, source: best.f.offers[0].source };
   return best.total;
 }
 
 const all = async (env, prefix) => (await Promise.all((await env.DB.list({ prefix })).keys.map(async (k) => ({ key: k.name, v: await env.DB.get(k.name, 'json') })))).filter((x) => x.v);
 
 export async function runChecks(env) {
-  const due = (await all(env, 'd:')).filter(({ v }) => !v.ended && Date.now() - (v.last || 0) > 20 * 36e5);
+  const due = (await all(env, 'd:')).filter(({ v }) => !v.ended && Date.now() - (v.last || 0) > 20 * 36e5)
+    .sort((a, b) => (a.v.last || 0) - (b.v.last || 0)).slice(0, PER_RUN);
   let alerts = 0;
   for (const { key, v: w } of due) {
     let why = null;

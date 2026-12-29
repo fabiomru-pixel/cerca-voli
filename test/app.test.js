@@ -4,6 +4,7 @@ import worker, { decide, runChecks, cleanQuery } from '../worker/index.js';
 import { AIRPORTS, BY_CODE } from '../public/airports.js';
 import * as L from '../public/logic.js';
 import { search, normalize } from '../public/kiwi.js';
+import { lastminute, normalizeLm } from '../public/lastminute.js';
 import { kv, day, seg, side, itin, fakeFetch } from './fake.js';
 
 const DEV = '11111111-2222-4333-8444-555555555555', DEV2 = '21111111-2222-4333-8444-555555555555';
@@ -132,4 +133,53 @@ test('soglia e miglia', () => {
   assert.equal(decide({ target: 95, base: 100, notified: 90 }, 89), null);
   assert.equal(L.miles({ cash: 200, miles: 10000, taxes: 50, worth: 1 }).verdict, 'miglia');
   assert.equal(L.miles({ cash: 0, miles: 1 }), null);
+});
+
+const lm = (price, from, to, d, ret, over = {}) => ({ total_price: price, currency: 'EUR', website_link: 'https://www.it.lastminute.com/x', legs: [{ from, to, departure: `${d}T09:00:00+01:00`, arrival: `${d}T11:00:00Z`, duration_minutes: 120, stops: 0, flights: ['FR1'], cabin_bag_included: false, checked_bag_included: false }, ...(ret ? [{ from: to, to: from, departure: `${ret}T12:00:00Z`, arrival: `${ret}T14:00:00+01:00`, duration_minutes: 120, stops: 0, flights: ['FR2'], cabin_bag_included: false, checked_bag_included: false }] : [])], ...over });
+
+test('weekend: giorni giusti e una ricerca per fine settimana', () => {
+  const q = { from: ['PSA'], to: ['STN'], rt: true, adults: 1, stops: 1, month: '2027-05', weekend: true, minNights: 2, maxNights: 3 };
+  const w = L.plan(q, '2026-12-29').filter((x) => x.week);
+  assert.deepEqual(w.map((x) => x.week), ['2027-05-01', '2027-05-07', '2027-05-14', '2027-05-21', '2027-05-28']);
+  assert.ok(w.every((x) => x.args.fly_days === '5,6' && x.args.ret_fly_days === '0,1' && x.args.nights_in_dst_from === 2));
+  const month = day(40).slice(0, 7), base = { from: ['PSA'], to: ['STN'], month, minNights: 2, maxNights: 3 };
+  assert.equal(cleanQuery({ ...base, weekend: true }).weekend, true);
+  assert.equal(cleanQuery(base).weekend, false);
+});
+
+test('due siti: stesso volo unito, vince il costo reale e non il biglietto', () => {
+  const q = q0(), k = normalize(itin(50, 'PSA', 'STN', q.out, q.ret)), l = normalizeLm(lm(40, 'PSA', 'STN', q.out, q.ret), 1);
+  let [f, ...rest] = L.merge([l, k], P, 1);
+  assert.equal(rest.length, 0); assert.equal(f.price, 40); assert.equal(f.offers.length, 2); assert.equal(f.airlines[0], 'Test Air');
+  assert.match(f.url, /lastminute/);
+  k.bags.cabin = 1; [f] = L.merge([l, k], { ...P, bag: 'cabina' }, 1);
+  assert.equal(f.price, 50); assert.equal(f.offers[0].source, 'Kiwi.com');
+  assert.equal(normalizeLm(lm(40, 'A', 'B', q.out, null, { website_link: 'https://lastminute.com.male.it/' }), 1).url, null);
+});
+
+test('lastminute: scarta gli aeroporti non chiesti', async () => {
+  const body = { flights: [lm(20, 'FLR', 'STN', day(40), day(45)), lm(40, 'PSA', 'STN', day(40), day(45))] };
+  globalThis.fetch = async () => new Response(`data: ${JSON.stringify({ result: { structuredContent: body } })}`);
+  const r = await lastminute({ from: 'PSA', to: 'STN', out: day(40), ret: day(45) }, q0());
+  assert.deepEqual(r.map((f) => f.price), [40]);
+});
+
+test('più tappe: ordine inverso più economico, notti rispettate, confronto con la forza bruta', () => {
+  const q = { from: ['PSA'], tour: [{ label: 'Barcellona', codes: ['BCN'], min: 2, max: 3 }, { label: 'Lisbona', codes: ['LIS'], min: 2, max: 2 }], free: true, adults: 1, stops: 1, rt: false, month: '2027-03' };
+  const jobs = L.tourPlan(q, '2026-12-29');
+  assert.ok(jobs.length <= 40); assert.deepEqual([...new Set(jobs.map((j) => j.edge))].sort(), ['0>1', '0>H', '1>0', '1>H', 'H>0', 'H>1']);
+  const c = { H: 'PSA', 0: 'BCN', 1: 'LIS' }, pool = {}; let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const results = [...new Set(jobs.map((j) => j.edge))].map((edge) => {
+    const [x, y] = edge.split('>');
+    pool[edge] = Array.from({ length: 25 }, () => ({ d: 1 + Math.floor(rnd() * 28), p: 20 + Math.floor(rnd() * 200) }));
+    return { job: { edge }, flights: pool[edge].map((f) => normalize(itin(f.p, c[x], c[y], `2027-03-${String(f.d).padStart(2, '0')}`, null))) };
+  });
+  const brute = (a, b, ta, tb) => { let m = Infinity; for (const f of pool[`H>${a}`]) for (const g of pool[`${a}>${b}`]) for (const h of pool[`${b}>H`]) { const n = g.d - f.d, k = h.d - g.d; if (n >= ta.min && n <= ta.max && k >= tb.min && k <= tb.max) m = Math.min(m, f.p + g.p + h.p); } return m; };
+  const [A, B] = q.tour, one = brute(0, 1, A, B), two = brute(1, 0, B, A), r = L.solveTour(results, q, P, '2026-12-29');
+  assert.equal(r.best.cost.total, Math.min(one, two)); assert.equal(r.fixed?.cost.total ?? Infinity, one);
+  assert.equal(L.solveTour(results, { ...q, free: false }, P, '2026-12-29').best?.cost.total ?? Infinity, one);
+  assert.equal(L.solveTour([], q, P, '2026-12-29').best, null);
+  const f = (a, b) => normalize(itin(1, a, b, '2027-03-01', null));
+  assert.equal(L.airportChanges({ legs: [f('PSA', 'GRO'), f('BCN', 'LIS'), f('LIS', 'PSA')] }).length, 1);
 });

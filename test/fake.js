@@ -19,6 +19,7 @@ export function fakeFetch(reply, calls = []) {
   return async (u, init) => {
     const url = new URL(u);
     if (url.hostname === 'fcm.googleapis.com') { calls.push({ push: true }); return new Response('', { status: 201 }); }
+    if (url.hostname === 'mcp.lastminute.com') return new Response('', { status: 503 }); // la seconda fonte può mancare
     if (url.hostname !== 'mcp.kiwi.com') throw new Error(`chiamata inattesa: ${u}`);
     const args = JSON.parse(init.body).params.arguments;
     calls.push(args);

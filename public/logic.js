@@ -33,6 +33,21 @@ export const nightsBetween = (a, b) => Math.round((Date.parse(b.slice(0, 10)) - 
 export const monthEnd = (m) => { const [y, n] = m.split('-').map(Number); return new Date(Date.UTC(y, n, 0)).toISOString().slice(0, 10); };
 export const shiftMonth = (m, n) => { const [y, k] = m.split('-').map(Number); return new Date(Date.UTC(y, k - 1 + n, 1)).toISOString().slice(0, 7); };
 
+export function chunks(start, end, size) {
+  const r = [];
+  for (let a = start; a <= end; a = addDays(a, size)) r.push([a, addDays(a, size - 1) > end ? end : addDays(a, size - 1)]);
+  return r;
+}
+/** Coppie venerdì-sabato; se il periodo comincia di sabato, quel sabato da solo. */
+export function weekends(start, end) {
+  const r = [];
+  for (let d = start; d <= end; d = addDays(d, 1)) {
+    const w = new Date(`${d}T00:00:00Z`).getUTCDay();
+    if (w === 5) r.push([d, addDays(d, 1)]); else if (w === 6 && d === start) r.push([d, d]);
+  }
+  return r;
+}
+
 /**
  * Le ricerche di una "caccia". group 'richiesta' = quello che hai chiesto; 'alternativa' = altre date.
  * Un giro per aeroporto evita che il più economico nasconda gli altri (ogni risposta ha al massimo 15 voli).
@@ -47,8 +62,7 @@ export function plan(q, today) {
   }
   const start = later(`${q.month}-01`), end = monthEnd(q.month);
   for (const f of q.from) jobs.push({ group: 'richiesta', args: { ...baseArgs(q, [f]), ...rangeArgs(q, start, end) } });
-  for (let a = start; a <= end; a = addDays(a, 8)) {
-    const b = addDays(a, 7) > end ? end : addDays(a, 7);
+  for (const [a, b] of q.weekend ? weekends(start, end) : chunks(start, end, 8)) {
     jobs.push({ group: 'richiesta', week: a, weekEnd: b, args: { ...baseArgs(q), ...rangeArgs(q, a, b) } });
   }
   if (q.to !== 'ANY') for (const n of [-1, 1]) {
@@ -69,17 +83,38 @@ export function realCost(f, p, adults) {
   return { ticket: f.price, bag, missing, ground, total: Math.round(f.price + bag + ground) };
 }
 
+const flightKey = (f) => [f.out, f.back].filter(Boolean).map((l) => `${l.legs[0].from}${l.legs[0].dep}${l.legs.at(-1).to}${l.legs.at(-1).arr}`).join('|');
+/** Stesso volo su più siti = una sola voce, con tutte le offerte; vale quella col costo reale più basso. */
+export function merge(flights, p, adults) {
+  const m = new Map();
+  for (const f of flights) {
+    const k = flightKey(f), o = { source: f.source, price: f.price, bags: f.bags, url: f.url, cost: realCost(f, p, adults) };
+    let e = m.get(k);
+    if (!e) m.set(k, (e = { ...f, id: k, offers: [] }));
+    else {
+      if (f.source === 'Kiwi.com' && e.source !== 'Kiwi.com') Object.assign(e, { source: f.source, out: f.out, back: f.back, airlines: f.airlines, city: f.city, country: f.country }); // dettaglio scali
+      if (f.group === 'richiesta') e.group = 'richiesta';
+    }
+    const i = e.offers.findIndex((x) => x.source === o.source);
+    if (i < 0) e.offers.push(o); else if (o.cost.total < e.offers[i].cost.total) e.offers[i] = o;
+  }
+  for (const e of m.values()) {
+    e.offers.sort((a, b) => a.cost.total - b.cost.total || a.price - b.price);
+    const { price, bags, url, cost } = e.offers[0];
+    Object.assign(e, { price, bags, url, cost });
+  }
+  return [...m.values()];
+}
+
 /** Unisce i risultati, calcola il costo reale e prepara il verdetto. */
 export function judge(results, q, p) {
-  const byId = new Map();
-  const weeks = [];
+  const weeks = [], raw = [];
   for (const { job, flights } of results) {
-    const mine = flights.map((f) => ({ ...f, cost: realCost(f, p, q.adults), group: job.group }));
-    if (job.week) weeks.push({ from: job.week, to: job.weekEnd, best: mine.length ? Math.min(...mine.map((f) => f.cost.total)) : null });
-    for (const f of mine) if (byId.get(f.id)?.group !== 'richiesta') byId.set(f.id, f);
+    if (job.week) weeks.push({ from: job.week, to: job.weekEnd, best: flights.length ? Math.min(...flights.map((f) => realCost(f, p, q.adults).total)) : null });
+    raw.push(...flights.map((f) => ({ ...f, group: job.group })));
   }
   const order = (a, b) => a.cost.total - b.cost.total || a.out.duration + (a.back?.duration || 0) - b.out.duration - (b.back?.duration || 0);
-  const all = [...byId.values()].sort(order);
+  const all = merge(raw, p, q.adults).sort(order);
   const asked = all.filter((f) => f.group === 'richiesta');
   const home = q.from[0];
   const usual = q.to === 'ANY' ? null : asked.find((f) => f.out.legs[0].from === home && (!f.back || f.back.legs.at(-1).to === home)) || null;
@@ -96,11 +131,89 @@ export function judge(results, q, p) {
   return { best, usual, alt, saving: best && usual ? usual.cost.total - best.cost.total : null, list, weeks: weeks.sort((a, b) => (a.from < b.from ? -1 : 1)) };
 }
 
+/** Le combinazioni migliori da ricontrollare su un secondo sito (che accetta solo date esatte e rientro nello stesso aeroporto). */
+export function toCheck(r, limit = 5) {
+  const seen = new Set(), res = [];
+  for (const f of [r.best, r.usual, r.alt, ...r.list]) {
+    if (!f) continue;
+    const from = f.out.legs[0].from, to = f.out.legs.at(-1).to;
+    if (f.back && f.back.legs.at(-1).to !== from) continue;
+    const c = { group: f.group, from, to, out: f.out.legs[0].dep.slice(0, 10), ret: f.back?.legs[0].dep.slice(0, 10) || null };
+    const k = [from, to, c.out, c.ret].join();
+    if (!seen.has(k) && res.length < limit) { seen.add(k); res.push(c); }
+  }
+  return res;
+}
+
+// ---------- viaggi a più tappe ----------
+const permutations = (l) => (l.length < 2 ? [l] : l.flatMap((x, i) => permutations([...l.slice(0, i), ...l.slice(i + 1)]).map((r) => [x, ...r])));
+export const tourOrders = (q) => { const id = q.tour.map((_, i) => i); return q.free ? permutations(id) : [id]; };
+const tourWindow = (q, today) => (q.month ? [`${q.month}-01` < today ? today : `${q.month}-01`, monthEnd(q.month)] : [q.out, q.out]);
+
+/** Una ricerca di sola andata per ogni tratta possibile, divisa in periodi. 'H' è casa, i numeri sono le tappe. */
+export function tourPlan(q, today, budget = 40) {
+  const [start, end] = tourWindow(q, today), edges = new Map();
+  for (const o of tourOrders(q)) {
+    let a = start, b = end;
+    ['H', ...o].forEach((x, k) => {
+      const y = k < o.length ? o[k] : 'H', key = `${x}>${y}`, e = edges.get(key);
+      edges.set(key, e ? [a < e[0] ? a : e[0], b > e[1] ? b : e[1]] : [a, b]);
+      if (y !== 'H') { a = addDays(a, q.tour[y].min); b = addDays(b, q.tour[y].max + 1); } // +1: si può arrivare il giorno dopo
+    });
+  }
+  const make = (size) => [...edges].flatMap(([edge, [a, b]]) => chunks(a, b, size).map(([s, e]) => ({ edge, s, e })));
+  let size = 3, l = make(size);
+  while (l.length > budget && size < 40) l = make(++size);
+  const codes = (x) => (x === 'H' ? q.from : q.tour[x].codes);
+  return l.map(({ edge, s, e }) => {
+    const [x, y] = edge.split('>');
+    return { edge, args: { ...baseArgs({ ...q, from: codes(x), to: codes(y) }), ...rangeArgs({ rt: false }, s, e) } };
+  });
+}
+
+/** Combina le tratte rispettando le notti di ogni tappa e trova il totale più basso, per ogni ordine possibile. */
+export function solveTour(results, q, p, today) {
+  const [start, end] = tourWindow(q, today), pools = new Map(), g = Object.fromEntries(q.from.map((c) => [c, p.ground?.[c] || 0]));
+  for (const { job, flights } of results) pools.set(job.edge, [...(pools.get(job.edge) || []), ...flights]);
+  for (const [k, v] of pools) pools.set(k, merge(v, { ...p, ground: g }, q.adults));
+  const pool = (x, y) => pools.get(`${x}>${y}`) || [];
+  const exact = (f) => f.cost.ticket + f.cost.bag + f.cost.ground;
+  const trips = [];
+  for (const o of tourOrders(q)) {
+    let layer = pool('H', o[0]).filter((f) => { const d = f.out.legs[0].dep.slice(0, 10); return d >= start && d <= end; }).map((f) => ({ legs: [f], sum: exact(f) }));
+    o.forEach((x, k) => {
+      const t = q.tour[x], next = [];
+      for (const f of pool(x, k + 1 < o.length ? o[k + 1] : 'H')) {
+        let best = null;
+        for (const prev of layer) {
+          const arr = prev.legs.at(-1).out.legs.at(-1).arr, n = nightsBetween(arr, f.out.legs[0].dep);
+          if (n >= t.min && n <= t.max && (n > 0 || minutesApart(arr, f.out.legs[0].dep) >= 180) && (!best || prev.sum < best.sum)) best = prev;
+        }
+        if (best) next.push({ legs: [...best.legs, f], sum: best.sum + exact(f) });
+      }
+      layer = next;
+    });
+    const fixed = o.every((x, i) => x === i);
+    for (const t of layer) {
+      const last = t.legs.at(-1).out.legs.at(-1).to, ground = t.legs[0].cost.ground + (g[last] || 0) / 2;
+      const ticket = t.legs.reduce((s, f) => s + f.cost.ticket, 0), bag = t.legs.reduce((s, f) => s + f.cost.bag, 0);
+      trips.push({ legs: t.legs, order: o, fixed, cost: { ticket, bag, ground, missing: t.legs.some((f) => f.cost.missing) ? 1 : 0, total: Math.round(ticket + bag + ground) } });
+    }
+  }
+  trips.sort((a, b) => a.cost.total - b.cost.total);
+  const seen = new Map(), list = trips.filter((t) => { const k = t.legs[0].id, n = seen.get(k) || 0; seen.set(k, n + 1); return n < 2; }).slice(0, 12);
+  return { best: trips[0] || null, fixed: trips.find((t) => t.fixed) || null, list };
+}
+/** Tappe in cui si arriva in un aeroporto e si riparte da un altro. */
+export const airportChanges = (t) => t.legs.slice(1).map((f, i) => [t.legs[i].out.legs.at(-1).to, f.out.legs[0].from]).filter(([a, b]) => a !== b)
+  .map(([a, b]) => ({ level: 'attenzione', title: `Arrivi a ${a} ma riparti da ${b}`, text: 'Metti in conto tempo e costo dello spostamento: non sono nel totale.' }));
+const minutesApart = (a, b) => Math.round((Date.parse(`${b}Z`) - Date.parse(`${a}Z`)) / 6e4);
+
 const hm = (s) => +s.slice(11, 13) * 60 + +s.slice(14, 16);
 export const dur = (m) => (m == null ? 'n.d.' : [m >= 60 && `${Math.floor(m / 60)}h`, (m % 60 || m < 60) && `${m % 60}m`].filter(Boolean).join(' '));
 
 /** Controllo prima di pagare. Segnala come ignoto quello che non si sa. */
-export function audit(f, q, p) {
+export function audit(f, q, p, name = 'Volo') {
   const items = [];
   const add = (level, title, text) => items.push({ level, title, text });
   const side = (l, name) => {
@@ -110,12 +223,13 @@ export function audit(f, q, p) {
       else if (x.minutes < 90) add('attenzione', `${name}: scalo stretto a ${x.at}`, `${dur(x.minutes)} per cambiare volo.`);
       else if (x.minutes > 300) add('attenzione', `${name}: scalo lungo a ${x.at}`, `${dur(x.minutes)}${x.overnight ? ', con la notte in mezzo' : ''}: conta pasti ed eventuale hotel.`);
     });
+    if (l.stops > l.layovers.length) add('attenzione', `${name}: ${l.stops === 1 ? 'uno scalo' : `${l.stops} scali`} da verificare`, 'Il sito non comunica aeroporto e durata dello scalo: controllali prima di pagare.');
     if (new Set(l.legs.map((x) => x.airline)).size > 1) add('rischio', `${name}: scalo tra compagnie diverse`, 'Potrebbe non essere un biglietto unico: verifica chi ti protegge se perdi la coincidenza e se devi ritirare il bagaglio.');
     if (hm(l.legs[0].dep) < 390) add('attenzione', `${name}: partenza alle ${l.legs[0].dep.slice(11, 16)}`, 'Controlla se ci sono mezzi per l’aeroporto a quell’ora.');
     const a = hm(l.legs.at(-1).arr);
     if (a >= 1350 || a < 300) add('attenzione', `${name}: arrivo alle ${l.legs.at(-1).arr.slice(11, 16)}`, 'I mezzi pubblici potrebbero essere finiti.');
   };
-  side(f.out, f.back ? 'Andata' : 'Volo');
+  side(f.out, f.back ? 'Andata' : name);
   if (f.back) {
     side(f.back, 'Ritorno');
     const a = f.out.legs[0].from, b = f.back.legs.at(-1).to;

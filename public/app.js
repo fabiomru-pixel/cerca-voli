@@ -1,6 +1,7 @@
 import { BY_CODE } from './airports.js';
 import * as L from './logic.js';
 import { search } from './kiwi.js';
+import { lastminute } from './lastminute.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -97,13 +98,33 @@ combo('to', L.searchPlaces, setDest);
 combo('add', (v) => L.searchAirports(v).map((a) => ({ label: `${a.city}, ${a.name}`, sub: `${a.code}, ${a.country}`, codes: [a.code] })), (x) => { $('#add').value = ''; addHome(x.codes[0]); });
 $('#any').onclick = () => setDest(dest === 'ANY' ? null : 'ANY');
 
+// ---------- tappe ----------
+let tour = [{ place: null, min: 2, max: 4 }, { place: null, min: 2, max: 4 }], free = true;
+function drawTour() {
+  $('#tour').innerHTML = tour.map((t, i) => `<div class="stop"><div class="field"><label for="st${i}">Tappa ${i + 1}</label><input id="st${i}" value="${esc(t.place?.label || '')}" placeholder="Città o codice" role="combobox" aria-expanded="false" aria-controls="st${i}-list"><ul id="st${i}-list" class="sugg" hidden></ul></div>
+    <div class="field"><label for="mn${i}">Notti da</label><input id="mn${i}" data-t="${i}" data-k="min" type="number" inputmode="numeric" min="0" max="14" value="${t.min}"></div><div class="field"><label for="mx${i}">a</label><input id="mx${i}" data-t="${i}" data-k="max" type="number" inputmode="numeric" min="0" max="14" value="${t.max}"></div></div>`).join('')
+    + `<div class="near">${tour.length < 3 ? '<button type="button" class="chip" id="moreStop">+ Terza tappa</button>' : '<button type="button" class="chip" id="lessStop">Togli la terza tappa</button>'}<button type="button" class="chip" id="freeOrder" aria-pressed="${free}">Prova anche altri ordini</button></div>`;
+  tour.forEach((t, i) => combo(`st${i}`, L.searchPlaces, (x) => { t.place = x; $(`#st${i}`).value = x.label; save(); }));
+  $('#moreStop')?.addEventListener('click', () => { tour.push({ place: null, min: 2, max: 4 }); drawTour(); save(); });
+  $('#lessStop')?.addEventListener('click', () => { tour.pop(); drawTour(); save(); });
+  $('#freeOrder').onclick = () => { free = !free; $('#freeOrder').setAttribute('aria-pressed', free); save(); };
+}
+$('#tour').addEventListener('input', (e) => { const { t, k } = e.target.dataset; if (t) tour[+t][k] = Math.min(14, Math.max(0, Math.round(+e.target.value) || 0)); });
+
 // ---------- modulo ----------
-const FIELDS = ['month', 'minNights', 'maxNights', 'out', 'ret', 'adults', 'stops'];
+const FIELDS = ['month', 'minNights', 'maxNights', 'out', 'ret', 'adults', 'stops', 'wkNights'];
 const radio = (n) => $(`input[name=${n}]:checked`).value;
-function save() { store.set('form2', { dest, trip: radio('trip'), mode: radio('mode'), f: Object.fromEntries(FIELDS.map((k) => [k, $(`#${k}`).value])) }); }
+function save() { store.set('form2', { dest, tour, free, trip: radio('trip'), mode: radio('mode'), f: Object.fromEntries(FIELDS.map((k) => [k, $(`#${k}`).value])) }); }
 function sync() {
-  $$('#form [data-rt]').forEach((e) => { e.hidden = radio('trip') !== 'rt'; });
-  $$('#form [data-mode]').forEach((e) => { e.hidden = e.dataset.mode !== radio('mode'); });
+  const trip = radio('trip');
+  $('#wk').hidden = trip !== 'rt'; $('#wk').parentElement.classList.toggle('three', trip === 'rt');
+  if (trip !== 'rt' && radio('mode') === 'weekend') $('input[value=flex]').checked = true;
+  const mode = radio('mode'), wk = mode === 'weekend';
+  $$('#form [data-rt]').forEach((e) => { e.hidden = trip !== 'rt' || (wk && 'nights' in e.dataset); });
+  $$('#form [data-weekend]').forEach((e) => { e.hidden = !wk; });
+  $$('#form [data-mode]').forEach((e) => { e.hidden = e.dataset.mode !== (wk ? 'flex' : mode); });
+  $$('#form [data-single]').forEach((e) => { e.hidden = trip === 'tour'; });
+  $$('#form [data-tour]').forEach((e) => { e.hidden = trip !== 'tour'; });
 }
 function init() {
   const m0 = today().slice(0, 7);
@@ -117,26 +138,43 @@ function init() {
       if (v == null || ((k === 'out' || k === 'ret') && v < today()) || (el.tagName === 'SELECT' && ![...el.options].some((o) => o.value === v))) continue;
       el.value = v;
     }
-    if (s.trip === 'ow') $('input[value=ow]').checked = true;
-    if (s.mode === 'exact') $('input[value=exact]').checked = true;
+    for (const v of ['ow', 'tour']) if (s.trip === v) $(`input[value=${v}]`).checked = true;
+    for (const v of ['weekend', 'exact']) if (s.mode === v) $(`input[value=${v}]`).checked = true;
+    if (Array.isArray(s.tour) && s.tour.length > 1) tour = s.tour.slice(0, 3);
+    if (s.free === false) free = false;
     if (s.dest === 'ANY' || s.dest?.codes) setDest(s.dest);
   }
   $('#bag').value = prefs.bag; $('#cabinCost').value = prefs.cabinCost; $('#holdCost').value = prefs.holdCost;
-  drawHomes(); sync();
+  drawHomes(); drawTour(); sync();
 }
 $('#form').addEventListener('change', (e) => { if (e.target.id === 'out' && $('#ret').value < e.target.value) $('#ret').value = L.addDays(e.target.value, 5); sync(); save(); });
 
 $('#form').addEventListener('submit', (e) => {
   e.preventDefault();
   if (!prefs.homes.length) { go('preferenze'); return toast('Scegli prima da quali aeroporti puoi partire.'); }
-  if (dest !== 'ANY' && $('#to').value.trim() !== dest?.label) {
+  const isTour = radio('trip') === 'tour';
+  if (!isTour && dest !== 'ANY' && $('#to').value.trim() !== dest?.label) {
     const x = L.searchPlaces($('#to').value)[0];
     if (!x) return toast('Scegli la destinazione dalla lista, scrivi un codice di 3 lettere o tocca “Ovunque costi meno”.');
     setDest(x);
   }
-  const q = { from: prefs.homes.map((h) => h.code).filter((c) => !off.has(c)), to: dest === 'ANY' ? 'ANY' : dest.codes.slice(0, 8), rt: radio('trip') === 'rt', adults: +$('#adults').value || 1, stops: $('#stops').value === '' ? null : +$('#stops').value };
+  const q = { from: prefs.homes.map((h) => h.code).filter((c) => !off.has(c)), to: isTour ? [] : dest === 'ANY' ? 'ANY' : dest.codes.slice(0, 8), rt: radio('trip') === 'rt', adults: +$('#adults').value || 1, stops: $('#stops').value === '' ? null : +$('#stops').value };
   if (q.to !== 'ANY' && q.to.some((c) => q.from.includes(c))) return toast('Partenza e destinazione coincidono.');
-  if (radio('mode') === 'flex') {
+  if (isTour) {
+    for (const [i, t] of tour.entries()) {
+      const v = $(`#st${i}`).value.trim();
+      if (v !== t.place?.label) t.place = L.searchPlaces(v)[0] || (/^[a-z]{3}$/i.test(v) ? { label: v.toUpperCase(), codes: [v.toUpperCase()] } : null);
+      if (!t.place) return toast(`Scegli la tappa ${i + 1}.`);
+      if (t.min > t.max) return toast(`Tappa ${i + 1}: le notti minime superano le massime.`);
+      if (t.place.codes.some((c) => q.from.includes(c))) return toast(`La tappa ${i + 1} coincide con la partenza.`);
+      if (tour.slice(0, i).some((x) => x.place.codes.some((c) => t.place.codes.includes(c)))) return toast(`La tappa ${i + 1} è ripetuta.`);
+    }
+    q.tour = tour.map((t) => ({ label: t.place.label.split(',')[0], codes: t.place.codes, min: t.min, max: t.max })); q.free = free; q.rt = false;
+    if (radio('mode') === 'exact') { q.out = $('#out').value; if (!q.out) return toast('Scegli la data di partenza.'); } else q.month = $('#month').value;
+    save(); return huntTour(q);
+  }
+  if (radio('mode') === 'weekend') Object.assign(q, { month: $('#month').value, weekend: true, minNights: +$('#wkNights').value, maxNights: 3 });
+  else if (radio('mode') === 'flex') {
     Object.assign(q, { month: $('#month').value, minNights: +$('#minNights').value || 0, maxNights: +$('#maxNights').value || 0 });
     if (q.rt && q.minNights > q.maxNights) return toast('Le notti minime superano le massime.');
   } else {
@@ -150,35 +188,68 @@ $('#form').addEventListener('submit', (e) => {
 // ---------- caccia ----------
 let run = 0;
 const cache = new Map(); // evita di ripetere la stessa ricerca per 10 minuti
-async function cached(args) {
-  const k = JSON.stringify(args), c = cache.get(k);
+async function cached(kind, args, fn) {
+  const k = kind + JSON.stringify(args), c = cache.get(k);
   if (c && Date.now() - c.t < 6e5) return c.v;
-  const v = await search(args); cache.set(k, { t: Date.now(), v }); return v;
+  const v = await fn(); cache.set(k, { t: Date.now(), v }); return v;
 }
-async function hunt(q) {
-  const mine = ++run, box = $('#results'), jobs = L.plan(q, today()), results = [];
-  let failed = 0, done = 0, error;
-  box.innerHTML = `<div class="loading"><span id="step">Confronto aeroporti e date…</span></div><progress max="${jobs.length}" value="0" aria-label="Avanzamento"></progress>`;
-  box.scrollIntoView({ block: 'start' });
-  const queue = [...jobs];
+const fromKiwi = (job) => cached('k', job.args, () => search(job.args));
+const fromLm = (job, q) => cached('l', [job.c, q.adults, q.stops], () => lastminute(job.c, q));
+/** Esegue le ricerche quattro alla volta. Restituisce null se nel frattempo ne è partita un'altra. */
+async function runAll(jobs, fn, mine, tick = () => {}) {
+  const queue = [...jobs], results = []; let failed = 0, done = 0, error;
   await Promise.all(Array.from({ length: 4 }, async () => {
-    for (let job; (job = queue.shift());) {
-      try { results.push({ job, flights: await cached(job.args) }); } catch (e) { failed++; error = e; }
-      if (mine !== run) return;
-      $('progress', box).value = ++done; $('#step').textContent = `Ricerca ${done} di ${jobs.length}…`;
+    for (let job; mine === run && (job = queue.shift());) {
+      try { results.push({ job, flights: await fn(job) }); } catch (e) { failed++; error = e; }
+      if (mine === run) tick(++done);
     }
   }));
-  if (mine !== run) return;
-  if (!results.length) { box.innerHTML = `<div class="msg bad">${esc(error.message)}</div>`; return; }
-  show(q, L.judge(results, q, costPrefs()), jobs.length, failed);
+  return mine === run ? { results, failed, error } : null;
 }
+async function firstPass(jobs, mine, text) {
+  const box = $('#results');
+  box.innerHTML = `<div class="loading"><span id="step">${text}</span></div><progress max="${jobs.length}" value="0" aria-label="Avanzamento"></progress>`;
+  box.scrollIntoView({ block: 'start' });
+  const r = await runAll(jobs, fromKiwi, mine, (n) => { $('progress', box).value = n; $('#step').textContent = `Ricerca ${n} di ${jobs.length}…`; });
+  if (r && !r.results.length) { box.innerHTML = `<div class="msg bad">${esc(r.error?.message || 'Nessuna ricerca possibile con queste date.')}</div>`; return null; }
+  return r;
+}
+async function hunt(q) {
+  const mine = ++run, jobs = L.plan(q, today()), a = await firstPass(jobs, mine, 'Confronto aeroporti e date…');
+  if (!a) return;
+  const first = L.judge(a.results, q, costPrefs()), checks = L.toCheck(first).map((c) => ({ c, group: c.group }));
+  show(q, first, jobs.length, a.failed, checks.length ? 'wait' : '');
+  $('#results').scrollIntoView({ block: 'start' });
+  if (!checks.length) return;
+  const b = await runAll(checks, (j) => fromLm(j, q), mine);
+  if (b) show(q, L.judge([...a.results, ...b.results], q, costPrefs()), jobs.length, a.failed, b.results.length ? 'done' : 'fail');
+}
+async function huntTour(q) {
+  const mine = ++run, p = costPrefs(), jobs = L.tourPlan(q, today()), a = await firstPass(jobs, mine, 'Confronto tratte, date e ordini…');
+  if (!a) return;
+  const first = L.solveTour(a.results, q, p, today());
+  // Ricontrolla le tratte della soluzione migliore e di quella nell'ordine scelto.
+  const seen = new Set(), checks = [first.best, first.fixed].filter(Boolean).flatMap((t) => t.legs.map((f, i) => ({ f, edge: `${i ? t.order[i - 1] : 'H'}>${t.order[i] ?? 'H'}` })))
+    .map(({ f, edge }) => ({ edge, c: { from: f.out.legs[0].from, to: f.out.legs.at(-1).to, out: f.out.legs[0].dep.slice(0, 10), ret: null } }))
+    .filter((j) => { const k = JSON.stringify(j); return !seen.has(k) && seen.add(k); });
+  showTour(q, first, jobs.length, a.failed, checks.length ? 'wait' : '');
+  $('#results').scrollIntoView({ block: 'start' });
+  if (!checks.length) return;
+  const b = await runAll(checks, (j) => fromLm(j, q), mine);
+  if (b) showTour(q, L.solveTour([...a.results, ...b.results], q, p, today()), jobs.length, a.failed, b.results.length ? 'done' : 'fail');
+}
+const crossNote = (state) => ({ wait: '<p class="hint" role="status">Ricontrollo i prezzi migliori anche su lastminute.com…</p>', done: '', fail: '<div class="msg warn">lastminute.com non ha risposto: i prezzi sono solo di Kiwi.com.</div>' }[state] || '');
+/** Quanto costa lo stesso volo sull'altro sito. */
+const offersNote = (f) => (f.offers.length > 1 ? `Stesso volo: ${f.offers.map((o) => `${eur(o.price)} su ${o.source}`).join(', ')}.` : `Prezzo di ${f.offers[0].source}.`);
+const failNote = (n) => (n ? `<div class="msg warn">${plural(n, 'ricerca non ha', 'ricerche non hanno')} risposto: potrebbe esserci di meglio. Riprova tra poco.</div>` : '');
+const groundNote = () => (prefs.homes.length > 1 && !prefs.homes.some((h) => h.cost) ? '<div class="msg warn">Non hai indicato quanto spendi per raggiungere gli aeroporti: il confronto tra loro è incompleto. <button type="button" class="link" data-go="preferenze" style="padding:4px 0">Aggiungi i costi</button></div>' : '');
 
 const dates = (f) => `${fmtDay(f.out.legs[0].dep)}${f.back ? ` – ${fmtDay(f.back.legs[0].dep)}` : ''}`;
 const nights = (f) => (f.back ? plural(L.nightsBetween(f.out.legs.at(-1).arr, f.back.legs[0].dep), 'notte', 'notti') : 'solo andata');
 const lineOf = (l) => {
   const a = l.legs[0], z = l.legs.at(-1), n = L.nightsBetween(a.dep, z.arr);
-  return `<div class="line"><span><b>${esc(a.dep.slice(11, 16))}</b><small>${esc(a.from)}</small></span><span class="path">${'<i></i>'.repeat(l.legs.length - 1)}</span><span><b>${esc(z.arr.slice(11, 16))}${n > 0 ? `<sup>+${n}</sup>` : ''}</b><small>${esc(z.to)}</small></span></div>
-  <div class="sub">${esc([...new Set(l.legs.map((x) => x.airline))].join(' + '))} · ${L.dur(l.duration)} · ${l.layovers.length ? `scalo a ${esc(l.layovers.map((x) => `${x.at} ${L.dur(x.minutes)}`).join(', '))}` : 'diretto'}</div>`;
+  return `<div class="line"><span><b>${esc(a.dep.slice(11, 16))}</b><small>${esc(a.from)}</small></span><span class="path">${'<i></i>'.repeat(l.stops)}</span><span><b>${esc(z.arr.slice(11, 16))}${n > 0 ? `<sup>+${n}</sup>` : ''}</b><small>${esc(z.to)}</small></span></div>
+  <div class="sub">${esc([...new Set(l.legs.map((x) => x.airline))].join(' + '))} · ${L.dur(l.duration)} · ${l.layovers.length ? `scalo a ${esc(l.layovers.map((x) => `${x.at} ${L.dur(x.minutes)}`).join(', '))}` : l.stops ? plural(l.stops, 'scalo', 'scali') : 'diretto'}</div>`;
 };
 const split = (c) => [`biglietto ${eur(c.ticket)}`, c.bag && `bagaglio ${eur(c.bag)} (stima)`, c.ground && `tragitto ${eur(c.ground)}`].filter(Boolean).join(' + ');
 function card(f, q) {
@@ -188,7 +259,7 @@ function card(f, q) {
   b.onclick = () => detail(f, q);
   return b;
 }
-function show(q, r, searches, failed) {
+function show(q, r, searches, failed, cross) {
   const box = $('#results'), w = document.createElement('div');
   if (!r.best) {
     w.innerHTML = `<div class="msg warn">Nessun volo trovato con queste richieste.${r.alt ? '' : ' Prova più scali, più notti, un altro mese o altri aeroporti di partenza.'}</div>`;
@@ -201,10 +272,9 @@ function show(q, r, searches, failed) {
     : r.saving > 0 ? `Risparmi <b>${eur(r.saving)}</b> rispetto alla soluzione migliore da ${esc(place(home))}${q.month ? ' nello stesso mese' : ' nelle stesse date'} (${eur(r.usual.cost.total)}), tutto compreso.`
       : `Partire da ${esc(place(home))} è già la scelta migliore: gli altri aeroporti non convengono.`;
   w.innerHTML = `<div class="verdict"><h2>${q.to === 'ANY' ? `${esc(f.city)}, ${esc(f.country)}` : `Parti da ${esc(place(a))}`}</h2><div class="sub">${esc(dates(f))}, ${nights(f)}${back && back !== a ? `, rientro a ${esc(place(back))}` : ''}</div>
-      <div class="big" style="margin-top:8px">${eur(f.cost.total)}</div><div class="split">${split(f.cost)}, totale per ${who}</div>
-      ${why ? `<div class="msg ${r.saving > 0 ? 'ok' : 'warn'}">${why}</div>` : ''}<button type="button" class="primary" id="open">Controlla e prenota</button></div>
-    ${prefs.homes.length > 1 && !prefs.homes.some((h) => h.cost) ? '<div class="msg warn">Non hai indicato quanto spendi per raggiungere gli aeroporti: il confronto tra loro è incompleto. <button type="button" class="link" data-go="preferenze" style="padding:4px 0">Aggiungi i costi</button></div>' : ''}
-    ${failed ? `<div class="msg warn">${plural(failed, 'ricerca non ha', 'ricerche non hanno')} risposto: potrebbe esserci di meglio. Riprova tra poco.</div>` : ''}
+      <div class="big" style="margin-top:8px">${eur(f.cost.total)}</div><div class="split">${split(f.cost)}, totale per ${who}<br>${esc(offersNote(f))}</div>
+      ${why ? `<div class="msg ${r.usual ? 'ok' : 'warn'}">${why}</div>` : ''}<button type="button" class="primary" id="open">Controlla e prenota</button></div>
+    ${crossNote(cross)}${groundNote()}${failNote(failed)}
     <div id="alt"></div><h2>${q.to === 'ANY' ? 'Le mete più economiche' : 'Le altre soluzioni'}</h2><div id="list"></div><div id="weeks"></div>
     <div class="stack"><button type="button" class="second" id="watch">Avvisami se scende</button></div><p class="hint">Confrontate ${plural(searches - failed, 'ricerca', 'ricerche')} in tempo reale. I prezzi possono cambiare fino al pagamento.</p>`;
   $('#open', w).onclick = () => detail(f, q);
@@ -228,7 +298,40 @@ function show(q, r, searches, failed) {
   }
   $('#watch', w).onclick = () => watchSheet(q, f.cost.total);
   box.replaceChildren(w);
-  box.scrollIntoView({ block: 'start' });
+}
+
+// ---------- risultati a più tappe ----------
+const route = (q, t) => t.order.map((i) => q.tour[i].label).join(' → ');
+const tourDates = (t) => `${fmtDay(t.legs[0].out.legs[0].dep)} – ${fmtDay(t.legs.at(-1).out.legs.at(-1).arr)}`;
+const tourLegs = (t) => t.legs.map((f) => { const a = f.out.legs[0], z = f.out.legs.at(-1); return `<div class="row leg"><span><b>${esc(a.from)} → ${esc(z.to)}</b> <span class="sub">${esc(fmtDay(a.dep))} ${esc(a.dep.slice(11, 16))}–${esc(z.arr.slice(11, 16))}, ${esc(f.airlines.join(' + '))}${f.out.stops ? `, ${plural(f.out.stops, 'scalo', 'scali')}` : ''}</span></span><span>${eur(f.price)}</span></div>`; }).join('');
+function tourCard(q, t) {
+  const b = document.createElement('button'); b.type = 'button'; b.className = 'fl';
+  b.innerHTML = `<div class="row"><b>${esc(route(q, t))}</b><span class="price">${eur(t.cost.total)}</span></div><div class="sub">${esc(tourDates(t))}; ${split(t.cost)}</div>${tourLegs(t)}`;
+  b.onclick = () => tourDetail(q, t); return b;
+}
+function showTour(q, r, searches, failed, cross) {
+  const box = $('#results'), w = document.createElement('div'), t = r.best;
+  if (!t) { w.innerHTML = `${failNote(failed)}<div class="msg warn">Nessuna combinazione trovata. Allarga le notti, consenti più scali o cambia periodo.</div>`; return box.replaceChildren(w); }
+  const save = r.fixed ? r.fixed.cost.total - t.cost.total : null, asked = q.tour.map((x) => x.label).join(' → ');
+  const why = t.fixed ? (q.free ? 'L’ordine che hai scelto è già il più economico.' : '') : save > 0 ? `Cambiando l’ordine delle tappe risparmi <b>${eur(save)}</b> rispetto a ${esc(asked)} (${eur(r.fixed.cost.total)}).` : save == null ? `Nell’ordine ${esc(asked)} non ho trovato combinazioni.` : '';
+  w.innerHTML = `<div class="verdict"><h2>${esc(route(q, t))}</h2><div class="sub">${esc(tourDates(t))}, da ${esc(place(t.legs[0].out.legs[0].from))} e rientro a ${esc(place(t.legs.at(-1).out.legs.at(-1).to))}</div>
+    <div class="big" style="margin-top:8px">${eur(t.cost.total)}</div><div class="split">${split(t.cost)}, totale per ${plural(q.adults, 'persona', 'persone')}</div>${tourLegs(t)}
+    ${why ? `<div class="msg ${save == null ? 'warn' : 'ok'}">${why}</div>` : ''}${L.airportChanges(t).map((x) => `<div class="msg warn">${esc(x.title)}: lo spostamento non è nel totale.</div>`).join('')}<button type="button" class="primary" id="open">Controlla e prenota</button></div>
+    ${crossNote(cross)}${groundNote()}${failNote(failed)}<h2>Le altre combinazioni</h2><div id="list"></div>
+    <p class="hint">Confrontate ${plural(searches - failed, 'ricerca', 'ricerche')} in tempo reale. Ogni volo è un biglietto separato. Gli avvisi di prezzo non sono disponibili per i viaggi a più tappe.</p>`;
+  $('#open', w).onclick = () => tourDetail(q, t);
+  const rest = r.list.filter((x) => x !== t).slice(0, 8);
+  if (rest.length) $('#list', w).replaceChildren(...rest.map((x) => tourCard(q, x))); else $('#list', w).innerHTML = '<p class="sub">Nessun’altra combinazione.</p>';
+  box.replaceChildren(w);
+}
+const auditHtml = (items) => items.map((i) => `<div class="item"><span class="tag ${i.level}">${{ rischio: 'Rischio', attenzione: 'Attenzione', ok: 'A posto' }[i.level]}</span><b>${esc(i.title)}</b><span class="sub">${esc(i.text)}</span></div>`).join('');
+const offerLinks = (f) => f.offers.filter((o) => o.url).map((o, i) => `<a class="${i ? 'second' : 'primary'} btn" target="_blank" rel="noopener" href="${esc(o.url)}">${eur(o.price)} su ${esc(o.source)}</a>`).join('');
+function tourDetail(q, t) {
+  const p = costPrefs();
+  openSheet('Controllo prima di pagare', `<p class="lead" style="margin:8px 0 0">${esc(route(q, t))}, ${esc(tourDates(t))}</p>
+    <div class="msg warn">Sono ${t.legs.length} biglietti separati. Prima di comprare il primo, apri tutti i link e verifica che i prezzi siano ancora validi: se un volo salta, gli altri non vengono rimborsati.</div>
+    ${auditHtml(L.airportChanges(t))}${t.legs.map((f, i) => `<h3 style="margin-top:18px">Volo ${i + 1}</h3>${lineOf(f.out)}<div class="sub">${esc(fmtDay(f.out.legs[0].dep))}. ${esc(offersNote(f))}</div><div class="stack">${offerLinks(f)}</div>${auditHtml(L.audit(f, q, p, `Volo ${i + 1}`).filter((x) => x.level !== 'ok'))}`).join('')}
+    <div class="row item"><span>Costo reale<br><span class="sub">${split(t.cost)}</span></span><span class="price">${eur(t.cost.total)}</span></div>`);
 }
 
 // ---------- dettaglio ----------
@@ -245,8 +348,8 @@ function detail(f, q) {
   const google = L.googleLink({ from: o.from, to: z.to, out: o.dep.slice(0, 10), ret: f.back?.legs[0].dep.slice(0, 10) });
   openSheet('Controllo prima di pagare', `<p class="lead" style="margin:8px 0 0">${esc(place(o.from))} → ${esc(f.city)}, ${esc(dates(f))}</p>${lineOf(f.out)}${f.back ? `<div class="item">${lineOf(f.back)}</div>` : ''}
     <div class="row item"><span>Costo reale<br><span class="sub">${split(f.cost)}</span></span><span class="price">${eur(f.cost.total)}</span></div>
-    ${L.audit(f, q, costPrefs()).map((i) => `<div class="item"><span class="tag ${i.level}">${{ rischio: 'Rischio', attenzione: 'Attenzione', ok: 'A posto' }[i.level]}</span><b>${esc(i.title)}</b><span class="sub">${esc(i.text)}</span></div>`).join('')}
-    <div class="stack">${f.url ? `<a class="primary btn" target="_blank" rel="noopener" href="${esc(f.url)}">Apri su Kiwi.com</a>` : ''}<a class="second btn" target="_blank" rel="noopener" href="${esc(google)}">Confronta su Google Flights</a><button class="second" type="button" id="tomiles">Confronta con le miglia</button></div>
+    <p class="sub">${esc(offersNote(f))}</p>${auditHtml(L.audit(f, q, costPrefs()))}
+    <div class="stack">${offerLinks(f)}<a class="second btn" target="_blank" rel="noopener" href="${esc(google)}">Confronta su Google Flights</a><button class="second" type="button" id="tomiles">Confronta con le miglia</button></div>
     <p class="hint">Prima di pagare ricontrolla prezzo finale, bagagli e nome come sul documento.</p>`);
   $('#tomiles', sheet).onclick = () => { sheet.close(); $('#m-cash').value = f.price; go('miglia'); drawMiles(); };
 }
@@ -266,7 +369,7 @@ async function api(path, { method, body } = {}) {
 }
 async function busy(btn, fn) { btn.disabled = true; try { await fn(); } catch (e) { toast(e.message); } finally { btn.disabled = false; } }
 const destName = (q) => (q.to === 'ANY' ? 'ovunque' : [...new Set(q.to.map((c) => BY_CODE.get(c)?.city || c))].join(', '));
-const when = (q) => (q.month ? `${monthName(q.month)}${q.rt ? `, da ${q.minNights} a ${q.maxNights} notti` : ''}` : `${fmtDay(q.out)}${q.ret ? ` – ${fmtDay(q.ret)}` : ''}`);
+const when = (q) => (q.weekend ? `weekend di ${monthName(q.month)}, almeno ${plural(q.minNights, 'notte', 'notti')}` : q.month ? `${monthName(q.month)}${q.rt ? `, da ${q.minNights} a ${q.maxNights} notti` : ''}` : `${fmtDay(q.out)}${q.ret ? ` – ${fmtDay(q.ret)}` : ''}`);
 function watchSheet(q, best) {
   openSheet('Nuovo avviso', `<p class="lead">${esc(q.from.join(', '))} → ${esc(destName(q))}, ${esc(when(q))}</p><form id="wform"><div class="field"><label for="w-t">Avvisami quando il costo reale scende sotto (€)</label><input id="w-t" type="number" inputmode="numeric" min="1" value="${Math.max(1, Math.floor(best * 0.9))}"></div><button class="primary" type="submit" style="margin-top:12px">Crea avviso</button></form><p class="sub">Ti avviso anche con un calo del 10% rispetto a oggi.</p>`);
   $('#wform', sheet).onsubmit = (e) => {
