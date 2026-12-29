@@ -70,7 +70,8 @@ export async function runChecks(env) {
     if (lastDay(w.q) < today()) w.ended = true;
     else try { const t = await check(w); why = t != null && decide(w, t); if (why) w.notified = t; } catch (e) { w.error = e.message; w.last = Date.now(); }
     if (!(await env.DB.get(key))) continue; // eliminato nel frattempo
-    await env.DB.put(key, JSON.stringify(w));
+    // Un avviso concluso resta visibile 30 giorni, poi libera il posto.
+    await env.DB.put(key, JSON.stringify(w), w.ended ? { expirationTtl: 30 * 86400 } : undefined);
     if (!why) continue;
     alerts++;
     const dev = key.split(':')[1];
