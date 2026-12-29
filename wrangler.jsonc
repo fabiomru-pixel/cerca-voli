@@ -6,7 +6,7 @@
   "assets": { "directory": "./public", "run_worker_first": ["/api/*"] },
   // Senza "id": Cloudflare crea l'archivio da solo al primo deploy.
   "kv_namespaces": [{ "binding": "DB" }],
-  // Controllo avvisi ogni giorno alle 06:17 UTC, in due turni per restare nei limiti gratuiti
-  "triggers": { "crons": ["17,37 6 * * *"] },
+  // Controllo avvisi ogni giorno alle 06:17 UTC, in quattro turni per restare nei limiti gratuiti
+  "triggers": { "crons": ["17,27,37,47 6 * * *"] },
   "observability": { "enabled": true }
 }

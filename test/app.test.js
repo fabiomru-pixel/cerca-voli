@@ -127,6 +127,16 @@ test('controllo giornaliero: avvisa al calo, una volta sola, e chiude i viaggi p
   assert.equal((await env.DB.get(key, 'json')).ended, true);
 });
 
+test('avvisi: una ricerca per aeroporto e al massimo 5 controlli per turno', async () => {
+  const calls = [];
+  globalThis.fetch = fakeFetch((a) => [itin(a.flyFrom === 'BLQ' ? 60 : 80, a.flyFrom, 'STN', day(40), day(45))], calls);
+  const env = { DB: kv() };
+  const { b: w } = await call(env, 'POST', '/api/watches', { q: q0(), p: P });
+  assert.deepEqual(calls.map((c) => c.flyFrom).sort(), ['BLQ', 'PSA']); assert.equal(w.found.from, 'BLQ');
+  for (let i = 0; i < 7; i++) await env.DB.put(`d:${DEV2}:${i}`, JSON.stringify({ ...w, last: 1 }));
+  assert.equal((await runChecks(env)).checked, 5); assert.equal((await runChecks(env)).checked, 2);
+});
+
 test('soglia e miglia', () => {
   assert.equal(decide({ target: 50, base: 100, notified: null }, 95), null);
   assert.ok(decide({ target: null, base: 100, notified: null }, 90));

@@ -3,7 +3,7 @@ import { vapidPublicKey, sendPush, validEndpoint } from './push.js';
 import { search, baseArgs, rangeArgs, exactArgs } from '../public/kiwi.js';
 import { merge, monthEnd } from '../public/logic.js';
 
-const PER_DEVICE = 5, TOTAL = 20, PER_RUN = 10;
+const PER_DEVICE = 5, TOTAL = 20, PER_RUN = 5;
 class Bad extends Error { constructor(msg, status = 400) { super(msg); this.status = status; } }
 const json = (b, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
 const today = () => new Date().toISOString().slice(0, 10);
@@ -51,7 +51,9 @@ export function decide(w, total) {
 async function check(w) {
   const { q, p } = w;
   const start = q.month && `${q.month}-01` < today() ? today() : `${q.month}-01`;
-  const flights = await search({ ...baseArgs(q), ...(q.month ? rangeArgs(q, start, monthEnd(q.month)) : exactArgs(q)) });
+  // Una ricerca per aeroporto, come nell'app: insieme, i 15 risultati ne nasconderebbero alcuni.
+  // Se una fallisce fallisce tutto, così un prezzo parziale non altera lo storico.
+  const flights = (await Promise.all(q.from.map((f) => search({ ...baseArgs(q, [f]), ...(q.month ? rangeArgs(q, start, monthEnd(q.month)) : exactArgs(q)) })))).flat();
   w.last = Date.now();
   if (!flights.length) { w.error = 'Nessun volo trovato'; return null; }
   // Solo Kiwi.com: lastminute.com accetta le ricerche dal telefono ma rifiuta quelle dai server (403).
